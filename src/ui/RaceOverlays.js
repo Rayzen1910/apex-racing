@@ -9,6 +9,7 @@ export function formatRaceTime(seconds) {
 
 export function createRaceOverlays(root, { onPauseToggle, onResume, onRestart, onOpenControls, onMainMenu }) {
   root.innerHTML = `
+    <div id="hit-flash" aria-hidden="true"></div>
     <button id="pause-btn" type="button" aria-label="Pause race">Pause</button>
     <div id="countdown-overlay" hidden aria-live="assertive"><span id="countdown-text"></span></div>
     <div id="pause-overlay" class="race-modal" hidden role="dialog" aria-modal="true" aria-labelledby="pause-title">
@@ -53,6 +54,7 @@ export function createRaceOverlays(root, { onPauseToggle, onResume, onRestart, o
   const abort = new AbortController()
   const { signal } = abort
 
+  const hitFlashEl = root.querySelector('#hit-flash')
   const pauseBtn = root.querySelector('#pause-btn')
   const pauseKicker = root.querySelector('#pause-kicker')
   const resultsTitle = root.querySelector('#results-title')
@@ -107,8 +109,19 @@ export function createRaceOverlays(root, { onPauseToggle, onResume, onRestart, o
   let lastModeLabel = ''
   let renderedResultsCount = -1
   let menuOpen = false
+  let flashTimer = null
 
   return {
+    triggerHitFlash(intensity = 0.5) {
+      if (!hitFlashEl) return
+      const alpha = Math.max(0.08, Math.min(0.32, intensity * 0.32))
+      hitFlashEl.style.opacity = alpha.toFixed(2)
+      if (flashTimer) clearTimeout(flashTimer)
+      flashTimer = setTimeout(() => {
+        if (hitFlashEl) hitFlashEl.style.opacity = '0'
+        flashTimer = null
+      }, 130)
+    },
     setMenuOpen(open) {
       menuOpen = Boolean(open)
       if (menuOpen) {
@@ -116,6 +129,7 @@ export function createRaceOverlays(root, { onPauseToggle, onResume, onRestart, o
         resultsEl.hidden = true
         pauseBtn.hidden = true
         countdownEl.hidden = true
+        if (hitFlashEl) hitFlashEl.style.opacity = '0'
         lastPhase = ''
         lastCountdown = ''
       }
@@ -136,6 +150,11 @@ export function createRaceOverlays(root, { onPauseToggle, onResume, onRestart, o
         lastCountdown = cd
         countdownText.textContent = cd
         countdownText.classList.toggle('go', cd === 'GO')
+        countdownText.classList.remove('pop')
+        if (cd) {
+          void countdownText.offsetWidth
+          countdownText.classList.add('pop')
+        }
         countdownEl.hidden = !cd || phase === 'paused' || phase === 'finished'
       }
 
@@ -190,6 +209,7 @@ export function createRaceOverlays(root, { onPauseToggle, onResume, onRestart, o
       }
     },
     destroy() {
+      if (flashTimer) { clearTimeout(flashTimer); flashTimer = null }
       abort.abort()
       root.innerHTML = ''
     },

@@ -6,6 +6,8 @@ import { createChaseCamera } from './rendering/ChaseCamera.js'
 import { createWorld, FIXED_STEP } from './physics/createWorld.js'
 import { createStepper } from './physics/createStepper.js'
 import { createComposer } from './effects/createComposer.js'
+import { getQualityPreset } from './effects/qualityTiers.js'
+import { createEngineAudio } from './audio/engineAudio.js'
 import { createInput, createKeyboardSource, createTouchSource } from './controls/createInput.js'
 import { createGamepadSource } from './controls/createGamepad.js'
 import { loadControlSettings, saveControlSettings, resetControlSettings } from './controls/settings.js'
@@ -36,7 +38,10 @@ import { createSettingsPanel } from './ui/SettingsPanel.js'
 import { createTouchMode } from './controls/touchMode.js'
 import { createTouchControls } from './ui/TouchControls.js'
 
-const renderer = createRenderer()
+let controlSettings = loadControlSettings()
+const getSettings = () => controlSettings
+
+const renderer = createRenderer({ qualityTier: controlSettings.qualityTier })
 renderer.info.autoReset = false
 const scene = new Scene()
 scene.background = new Color(0x8fb8d8)
@@ -44,6 +49,12 @@ scene.fog = new Fog(0x8fb8d8, 150, 700)
 const camera = new PerspectiveCamera(60, innerWidth / innerHeight, 0.2, 900)
 const sun = new DirectionalLight(0xffffff, 1.6)
 sun.position.set(30, 60, -20)
+sun.shadow.camera.near = 5
+sun.shadow.camera.far = 220
+sun.shadow.camera.left = -80
+sun.shadow.camera.right = 80
+sun.shadow.camera.top = 80
+sun.shadow.camera.bottom = -80
 scene.add(new HemisphereLight(0xffffff, 0x445566, 1.6), sun)
 
 const world = createWorld()
@@ -139,9 +150,20 @@ const updateStandings = () => {
 }
 updateStandings()
 const chase = createChaseCamera(camera)
-const composer = createComposer(renderer, scene, camera)
-let controlSettings = loadControlSettings()
-const getSettings = () => controlSettings
+const composer = createComposer(renderer, scene, camera, { qualityTier: controlSettings.qualityTier })
+const applyQualitySettings = (tier) => {
+  const preset = getQualityPreset(tier)
+  renderer.applyQuality(preset.id)
+  composer.setQuality(preset.id)
+  sun.castShadow = preset.shadows
+  if (preset.shadows && sun.shadow.mapSize.x !== preset.shadowMapSize) {
+    sun.shadow.mapSize.set(preset.shadowMapSize, preset.shadowMapSize)
+    sun.shadow.map?.dispose?.()
+    sun.shadow.map = null
+  }
+}
+applyQualitySettings(controlSettings.qualityTier)
+const engineAudio = createEngineAudio({ getSettings, target: window })
 const touch = createTouchSource()
 const keyboard = createKeyboardSource(window, { getSettings })
 const gamepad = createGamepadSource({
@@ -155,16 +177,22 @@ const hud = createHud(document.getElementById('hud'))
 const settingsPanel = createSettingsPanel(document.getElementById('settings'), {
   getSettings,
   onChange(next) {
+    const prevTier = controlSettings.qualityTier
     controlSettings = saveControlSettings(next)
+    if (controlSettings.qualityTier !== prevTier) applyQualitySettings(controlSettings.qualityTier)
+    engineAudio.applySettings(controlSettings)
   },
   onReset() {
+    const prevTier = controlSettings.qualityTier
     controlSettings = resetControlSettings()
+    if (controlSettings.qualityTier !== prevTier) applyQualitySettings(controlSettings.qualityTier)
+    engineAudio.applySettings(controlSettings)
     return controlSettings
   },
 })
 let touchControls = null, debugWanted = true
 // never leave a pedal or the stick stuck when focus, pause, finish, or layout changes
-const release = () => { controls.clear(); touchControls?.release() }
+const release = () => { controls.clear(); touchControls?.release(); engineAudio.silence() }
 
 const setAiActive = (active) => {
   if (aiActive === active) return
@@ -206,6 +234,8 @@ const resetAiGrid = () => {
 }
 const doRestart = () => {
   release()
+  lastCountdownCue = ''
+  engineAudio.resetDebounce()
   resetCarToStart()
   resetAiGrid()
   standings.reset()
@@ -224,6 +254,8 @@ const openMainMenu = () => {
 }
 const startMode = (modeId, lapCount) => {
   release()
+  lastCountdownCue = ''
+  engineAudio.resetDebounce()
   currentMode = getGameMode(modeId)
   currentLaps = validateLapCount(lapCount)
   setAiActive(currentMode.aiCount > 0)
@@ -283,6 +315,7 @@ const touchMode = createTouchMode({
 document.body.classList.toggle('mobile', touchMode.mobile)
 for (const type of ['blur', 'pagehide', 'orientationchange']) addEventListener(type, release)
 document.addEventListener('visibilitychange', () => document.hidden && release())
+addEventListener('beforeunload', () => { engineAudio.dispose(); composer.dispose() })
 addEventListener('keydown', (e) => {
   if (e.repeat || e.ctrlKey || e.metaKey) return
   if (e.code === 'Escape' || e.code === 'KeyP') {
@@ -298,6 +331,18 @@ const FWD_AXIS = new Vec3(0, 0, 1)
 const aiFwd = new Vec3()
 let activeInput = GATED_INPUT
 let prevPhase = raceSession.state.phase
+let lastCountdownCue = ''
+const audioTickOpts = { active: false }
+car.body.addEventListener('collide', (e) => {
+  if (inMenu || raceSession.state.phase !== RACE_PHASES.RUNNING) return
+  const rawVel = e?.contact?.getImpactVelocityAlongNormal?.()
+  const impactSpeed = Math.abs(Number(rawVel) || 0)
+  const intensity = engineAudio.playCollision(impactSpeed)
+  if (intensity) {
+    chase.addShake(intensity * 0.65)
+    overlays.triggerHitFlash(intensity * 0.7)
+  }
+})
 const prev = car.body.position.clone(), prevQ = car.body.quaternion.clone()
 const pos = prev.clone(), quat = prevQ.clone()
 const stepper = createStepper(FIXED_STEP, (dt) => {
@@ -348,6 +393,7 @@ const stepper = createStepper(FIXED_STEP, (dt) => {
   raceSession.step(car.body.position.x, car.body.position.z, dt)
   if (raceSession.state.lapJustCompleted) {
     const lastEntry = raceSession.state.completedLaps[raceSession.state.completedLaps.length - 1]
+    engineAudio.playLapComplete(Boolean(lastEntry?.valid))
     if (lastEntry && lastEntry.valid) {
       const saved = recordLapTime(currentMode.id, lastEntry.time, true)
       records = saved.records
@@ -377,6 +423,7 @@ startLoop(renderer, (dt) => {
     const alpha = stepper(dt)
     if (prevPhase !== RACE_PHASES.FINISHED && raceSession.state.phase === RACE_PHASES.FINISHED) {
       release()
+      engineAudio.playFinishCue()
       const playerStanding = raceSession.state.standings?.find((r) => r.isPlayer)
       const saved = recordSessionResult(currentMode.id, {
         lapCount: currentLaps,
@@ -405,9 +452,18 @@ startLoop(renderer, (dt) => {
     chase.update(view.chassis, 0, dt)
   }
   prevPhase = raceSession.state.phase
+  const cdCue = (!inMenu && raceSession.state.phase !== RACE_PHASES.PAUSED && raceSession.state.phase !== RACE_PHASES.FINISHED)
+    ? (raceSession.state.countdownDisplay || '')
+    : ''
+  if (cdCue !== lastCountdownCue) {
+    lastCountdownCue = cdCue
+    if (cdCue) engineAudio.playCountdownBeep(cdCue)
+  }
+  audioTickOpts.active = !inMenu && raceSession.state.phase === RACE_PHASES.RUNNING
+  engineAudio.update(car.state, audioTickOpts)
 
   frameMs += (dt * 1000 - frameMs) * 0.05
-  hud.update(car.state, controls.last, raceSession.state)
+  hud.update(car.state, controls.last, raceSession.state, car.cfg.maxRpm)
   overlays.update(raceSession.state)
   settingsPanel.updateActiveDevice(controls.last, gamepad.connected)
   debugAge += dt

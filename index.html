@@ -4,7 +4,14 @@
 html,body{margin:0;height:100%;overflow:hidden;background:#101820;color:#fff;font:14px system-ui}
 html{overscroll-behavior:none}
 canvas{display:block;touch-action:none}
-#dash{position:fixed;left:12px;bottom:calc(12px + env(safe-area-inset-bottom));background:#0E1116e6;border:1px solid #ffffff1f;padding:10px 14px;border-radius:8px;font-variant-numeric:tabular-nums}
+#dash{position:fixed;left:12px;bottom:calc(12px + env(safe-area-inset-bottom));background:#0E1116e6;border:1px solid #ffffff1f;padding:10px 14px;border-radius:8px;font-variant-numeric:tabular-nums;transition:border-color .12s,box-shadow .12s}
+#dash.is-redline{border-color:#E1062C;box-shadow:0 0 12px #E1062C44}
+#rpm-track{grid-column:1 / -1;height:4px;background:#181D25;border-radius:2px;overflow:hidden;margin:3px 0}
+#rpm-fill{height:100%;width:0%;background:#16C784;transition:width .06s linear,background-color .08s}
+#dash.is-redline #rpm-fill{background:#E1062C}
+#hit-flash{position:fixed;inset:0;z-index:15;pointer-events:none;opacity:0;box-shadow:inset 0 0 64px #E1062C;transition:opacity .12s ease-out}
+#countdown-text.pop{animation:cd-pop .24s ease-out}
+@keyframes cd-pop{from{transform:scale(1.16)}to{transform:scale(1)}}
 #dash b{font-size:28px}#dash label{display:flex;justify-content:space-between;gap:8px}#dash meter,#dash input{width:110px}
 #mode-row,#time-row{font-size:11px;letter-spacing:.04em;color:#d6dce5;margin:2px 0}
 #mode-row b{font-size:12px;color:#fff}

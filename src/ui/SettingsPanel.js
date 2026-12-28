@@ -21,6 +21,20 @@ export function createSettingsPanel(root, { getSettings, onChange, onReset }) {
       <label>GP Deadzone <span id="val-gp-dz"></span>
         <input id="set-gp-deadzone" type="range" min="0" max="0.4" step="0.02">
       </label>
+      <div class="set-head"><b>Graphics &amp; Audio</b></div>
+      <label>Quality
+        <select id="set-quality">
+          <option value="low">Low</option>
+          <option value="medium">Medium</option>
+          <option value="high">High</option>
+        </select>
+      </label>
+      <label>Master Vol <span id="val-master-vol"></span>
+        <input id="set-master-vol" type="range" min="0" max="1" step="0.05">
+      </label>
+      <label>Mute Audio
+        <input id="set-audio-mute" type="checkbox">
+      </label>
       <button id="set-reset" type="button">Reset Defaults</button>
     </div>`
 
@@ -32,9 +46,13 @@ export function createSettingsPanel(root, { getSettings, onChange, onReset }) {
   const kbEl = root.querySelector('#set-kb-sens')
   const steerEl = root.querySelector('#set-steer-sens')
   const dzEl = root.querySelector('#set-gp-deadzone')
+  const qualityEl = root.querySelector('#set-quality')
+  const volEl = root.querySelector('#set-master-vol')
+  const muteEl = root.querySelector('#set-audio-mute')
   const valKb = root.querySelector('#val-kb-sens')
   const valSteer = root.querySelector('#val-steer-sens')
   const valDz = root.querySelector('#val-gp-dz')
+  const valVol = root.querySelector('#val-master-vol')
   const activeEl = root.querySelector('#set-active-device')
   const resetBtn = root.querySelector('#set-reset')
 
@@ -43,9 +61,13 @@ export function createSettingsPanel(root, { getSettings, onChange, onReset }) {
     kbEl.value = String(s.keyboardSensitivity)
     steerEl.value = String(s.steeringSensitivity)
     dzEl.value = String(s.gamepadDeadzone)
+    qualityEl.value = s.qualityTier
+    volEl.value = String(s.masterVolume)
+    muteEl.checked = Boolean(s.audioMuted)
     valKb.textContent = Number(s.keyboardSensitivity).toFixed(1)
     valSteer.textContent = Number(s.steeringSensitivity).toFixed(1)
     valDz.textContent = Number(s.gamepadDeadzone).toFixed(2)
+    valVol.textContent = Math.round(Number(s.masterVolume) * 100) + '%'
   }
 
   const emitChange = () => {
@@ -55,6 +77,9 @@ export function createSettingsPanel(root, { getSettings, onChange, onReset }) {
       keyboardSensitivity: Number(kbEl.value),
       steeringSensitivity: Number(steerEl.value),
       gamepadDeadzone: Number(dzEl.value),
+      qualityTier: qualityEl.value,
+      masterVolume: Number(volEl.value),
+      audioMuted: Boolean(muteEl.checked),
     }
     syncUI(next)
     onChange?.(next)
@@ -70,7 +95,10 @@ export function createSettingsPanel(root, { getSettings, onChange, onReset }) {
 
   panel.addEventListener('keydown', (e) => e.stopPropagation(), { signal })
   panel.addEventListener('pointerdown', (e) => e.stopPropagation(), { signal })
-  for (const el of [deviceEl, kbEl, steerEl, dzEl]) el.addEventListener('input', emitChange, { signal })
+  for (const el of [deviceEl, kbEl, steerEl, dzEl, qualityEl, volEl, muteEl]) {
+    el.addEventListener('input', emitChange, { signal })
+  }
+  muteEl.addEventListener('change', emitChange, { signal })
   resetBtn.addEventListener('click', () => {
     const next = onReset?.() || DEFAULT_CONTROL_SETTINGS
     syncUI(next)

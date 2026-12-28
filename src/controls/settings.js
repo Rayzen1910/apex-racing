@@ -1,4 +1,8 @@
+import { normalizeQualityTier, resolveDefaultQualityTier } from '../effects/qualityTiers.js'
+
 export const STORAGE_KEY = 'APEX_RACING_CONTROL_SETTINGS_V1'
+
+const DEFAULT_QUALITY_TIER = resolveDefaultQualityTier()
 
 export const DEFAULT_CONTROL_SETTINGS = Object.freeze({
   keyboardSensitivity: 1.0,
@@ -10,6 +14,9 @@ export const DEFAULT_CONTROL_SETTINGS = Object.freeze({
   gamepadBrakeButton: 6,
   gamepadHandbrakeButton: 4,
   gamepadResetButton: 9,
+  qualityTier: DEFAULT_QUALITY_TIER,
+  audioMuted: false,
+  masterVolume: 0.7,
 })
 
 const VALID_DEVICES = new Set(['auto', 'keyboard', 'mobile', 'gamepad'])
@@ -34,6 +41,9 @@ export function normalizeControlSettings(raw = {}) {
     gamepadBrakeButton: intIdx(raw.gamepadBrakeButton, d.gamepadBrakeButton),
     gamepadHandbrakeButton: intIdx(raw.gamepadHandbrakeButton, d.gamepadHandbrakeButton),
     gamepadResetButton: intIdx(raw.gamepadResetButton, d.gamepadResetButton),
+    qualityTier: normalizeQualityTier(raw.qualityTier, d.qualityTier),
+    audioMuted: typeof raw.audioMuted === 'boolean' ? raw.audioMuted : d.audioMuted,
+    masterVolume: clamp(raw.masterVolume, 0.0, 1.0, d.masterVolume),
   }
 }
 
