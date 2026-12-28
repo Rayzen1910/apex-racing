@@ -1,3 +1,4 @@
+import { Vec3 } from 'cannon-es'
 import { Scene, Color, Fog, PerspectiveCamera, HemisphereLight, DirectionalLight } from 'three'
 import { startLoop } from './core/Loop.js'
 import { createRenderer } from './rendering/createRenderer.js'
@@ -13,8 +14,12 @@ import { createCarView } from './vehicles/FormulaCarView.js'
 import { createCircuitData } from './tracks/circuitData.js'
 import { createCircuitPhysics } from './tracks/circuitPhysics.js'
 import { createCircuitView } from './tracks/circuitView.js'
+import { createLapTracker } from './race/lapTracker.js'
 import { createRaceSession, createOffTrackChecker, RACE_PHASES } from './race/raceSession.js'
 import { createTelemetry } from './race/telemetry.js'
+import { buildGridSlots, DEFAULT_GRID_ROSTER } from './ai/gridConfig.js'
+import { createAiDriver } from './ai/aiDriver.js'
+import { createStandingsTracker } from './ai/standings.js'
 import { createHud } from './ui/Hud.js'
 import { createRaceOverlays } from './ui/RaceOverlays.js'
 import { createSettingsPanel } from './ui/SettingsPanel.js'
@@ -37,12 +42,79 @@ const circuitPhysics = createCircuitPhysics(world, circuit)
 const circuitView = createCircuitView(circuit)
 scene.add(circuitView.group)
 const isOffTrack = createOffTrackChecker(circuit)
-const raceSession = createRaceSession(circuit.checkpoints, { isOffTrack })
+const gridSlots = buildGridSlots(circuit, DEFAULT_GRID_ROSTER)
+const raceSession = createRaceSession(circuit.checkpoints, {
+  isOffTrack,
+  positionLabel: `P1/${gridSlots.length}`,
+})
 const car = createFormulaCar(world)
-const START = [circuit.start.x, circuit.start.z]
+const START = [gridSlots[0].x, gridSlots[0].z, gridSlots[0].yaw]
 car.reset(...START)
 raceSession.seed(car.body.position.x, car.body.position.z)
-const view = createCarView(scene, car.cfg)
+const view = createCarView(scene, car.cfg, gridSlots[0].livery)
+
+const aiRacers = []
+for (let i = 1; i < gridSlots.length; i++) {
+  const slot = gridSlots[i]
+  const aiCar = createFormulaCar(world)
+  aiCar.reset(slot.x, slot.z, slot.yaw)
+  const aiView = createCarView(scene, aiCar.cfg, slot.livery)
+  const aiDriver = createAiDriver(circuit, slot.aiConfig)
+  const aiTracker = createLapTracker(circuit.checkpoints)
+  aiTracker.seed(aiCar.body.position.x, aiCar.body.position.z)
+  aiRacers.push({
+    slot,
+    car: aiCar,
+    view: aiView,
+    driver: aiDriver,
+    tracker: aiTracker,
+    prev: aiCar.body.position.clone(),
+    prevQ: aiCar.body.quaternion.clone(),
+    pos: aiCar.body.position.clone(),
+    quat: aiCar.body.quaternion.clone(),
+    pose: { x: slot.x, z: slot.z, yaw: slot.yaw, speed: 0 },
+    finished: false,
+    finishTime: Infinity,
+  })
+}
+const standings = createStandingsTracker(circuit, gridSlots)
+const standingStates = gridSlots.map((slot) => ({
+  x: slot.x,
+  z: slot.z,
+  lap: 1,
+  completedLaps: 0,
+  checkpointsPassed: 0,
+  finished: false,
+  finishTime: Infinity,
+}))
+const aiRivalLists = aiRacers.map((_, aiIdx) =>
+  standingStates.filter((__, sIdx) => sIdx !== aiIdx + 1)
+)
+const updateStandings = () => {
+  const pState = raceSession.state
+  const ps = standingStates[0]
+  ps.x = car.body.position.x
+  ps.z = car.body.position.z
+  ps.lap = pState.currentLap
+  ps.completedLaps = pState.completedLaps.length
+  ps.checkpointsPassed = pState.checkpointsPassed
+  ps.finished = pState.phase === RACE_PHASES.FINISHED
+  ps.finishTime = ps.finished ? pState.totalTime : Infinity
+  for (let i = 0; i < aiRacers.length; i++) {
+    const ai = aiRacers[i]
+    const st = standingStates[i + 1]
+    st.x = ai.car.body.position.x
+    st.z = ai.car.body.position.z
+    st.lap = Math.min(pState.totalLaps, ai.tracker.state.lap)
+    st.completedLaps = Math.max(0, ai.tracker.state.lap - 1)
+    st.checkpointsPassed = ai.tracker.state.checkpointsPassed
+    st.finished = ai.finished
+    st.finishTime = ai.finishTime
+  }
+  raceSession.state.standings = standings.update(standingStates)
+  raceSession.state.positionLabel = standings.playerPositionLabel
+}
+updateStandings()
 const chase = createChaseCamera(camera)
 const composer = createComposer(renderer, scene, camera)
 let controlSettings = loadControlSettings()
@@ -76,10 +148,27 @@ const resetCarToStart = () => {
   prev.copy(car.body.position); prevQ.copy(car.body.quaternion)
   chase.snap()
 }
+const resetAiGrid = () => {
+  for (let i = 0; i < aiRacers.length; i++) {
+    const ai = aiRacers[i]
+    const s = ai.slot
+    ai.car.reset(s.x, s.z, s.yaw)
+    ai.prev.copy(ai.car.body.position)
+    ai.prevQ.copy(ai.car.body.quaternion)
+    ai.driver.reset()
+    ai.tracker.reset(true)
+    ai.tracker.seed(ai.car.body.position.x, ai.car.body.position.z)
+    ai.finished = false
+    ai.finishTime = Infinity
+  }
+}
 const doRestart = () => {
   release()
   resetCarToStart()
+  resetAiGrid()
+  standings.reset()
   raceSession.restart(car.body.position.x, car.body.position.z)
+  updateStandings()
 }
 const doPauseToggle = () => {
   if (raceSession.togglePause()) release()
@@ -124,18 +213,56 @@ addEventListener('keydown', (e) => {
 
 let input = controls.read()
 const GATED_INPUT = { throttle: 0, brake: 1, steer: 0, handbrake: false, reset: false, source: '' }
+const GATED_AI_INPUT = { throttle: 0, brake: 1, steer: 0, handbrake: 0, reset: false, source: 'ai' }
+const FWD_AXIS = new Vec3(0, 0, 1)
+const aiFwd = new Vec3()
 let activeInput = GATED_INPUT
 let prevPhase = raceSession.state.phase
 const prev = car.body.position.clone(), prevQ = car.body.quaternion.clone()
 const pos = prev.clone(), quat = prevQ.clone()
 const stepper = createStepper(FIXED_STEP, (dt) => {
   prev.copy(car.body.position); prevQ.copy(car.body.quaternion)
+  const isRunning = raceSession.state.phase === RACE_PHASES.RUNNING
   car.update(activeInput, dt)
+  for (let i = 0; i < aiRacers.length; i++) {
+    const ai = aiRacers[i]
+    ai.prev.copy(ai.car.body.position)
+    ai.prevQ.copy(ai.car.body.quaternion)
+    let aiInput = GATED_AI_INPUT
+    if (isRunning && !ai.finished) {
+      ai.car.body.quaternion.vmult(FWD_AXIS, aiFwd)
+      ai.pose.x = ai.car.body.position.x
+      ai.pose.z = ai.car.body.position.z
+      ai.pose.yaw = Math.atan2(aiFwd.x, aiFwd.z)
+      ai.pose.speed = ai.car.state.speed
+      aiInput = ai.driver.update(ai.pose, aiRivalLists[i], dt)
+      if (aiInput.reset) {
+        const rec = ai.driver.getRecoveryPose(ai.pose.x, ai.pose.z)
+        ai.car.reset(rec.x, rec.z, rec.yaw)
+        ai.prev.copy(ai.car.body.position)
+        ai.prevQ.copy(ai.car.body.quaternion)
+        ai.tracker.seed(ai.car.body.position.x, ai.car.body.position.z)
+        aiInput = GATED_AI_INPUT
+      }
+    }
+    ai.car.update(aiInput, dt)
+  }
   world.step(dt)
-  if (raceSession.state.phase === RACE_PHASES.RUNNING) {
+  if (isRunning) {
     telemetry.step(car.state, dt)
+    for (let i = 0; i < aiRacers.length; i++) {
+      const ai = aiRacers[i]
+      if (!ai.finished) {
+        const tState = ai.tracker.step(ai.car.body.position.x, ai.car.body.position.z, dt)
+        if (tState.lapJustCompleted && tState.lap - 1 >= raceSession.state.totalLaps) {
+          ai.finished = true
+          ai.finishTime = raceSession.state.totalTime
+        }
+      }
+    }
   }
   raceSession.step(car.body.position.x, car.body.position.z, dt)
+  updateStandings()
 })
 
 addEventListener('resize', () => {
@@ -162,6 +289,12 @@ startLoop(renderer, (dt) => {
     prev.lerp(car.body.position, alpha, pos)
     prevQ.slerp(car.body.quaternion, alpha, quat)
     view.sync(pos, quat, car.vehicle)
+    for (let i = 0; i < aiRacers.length; i++) {
+      const ai = aiRacers[i]
+      ai.prev.lerp(ai.car.body.position, alpha, ai.pos)
+      ai.prevQ.slerp(ai.car.body.quaternion, alpha, ai.quat)
+      ai.view.sync(ai.pos, ai.quat, ai.car.vehicle)
+    }
     chase.update(view.chassis, car.state.kmh, dt)
   }
   prevPhase = raceSession.state.phase

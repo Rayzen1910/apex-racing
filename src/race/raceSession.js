@@ -70,6 +70,7 @@ export function createRaceSession(checkpoints, options = {}) {
     wrongWay: false,
     modeLabel: cfg.modeLabel,
     positionLabel: cfg.positionLabel,
+    standings: null,
     isDrivingAllowed: cfg.countdownSeconds <= 0,
   }
 

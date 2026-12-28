@@ -1,0 +1,154 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { createCircuitData } from '../src/tracks/circuitData.js'
+import { createAiDriver } from '../src/ai/aiDriver.js'
+import { buildGridSlots, DEFAULT_GRID_ROSTER } from '../src/ai/gridConfig.js'
+import { createStandingsTracker } from '../src/ai/standings.js'
+
+const circuit = createCircuitData()
+
+test('aiDriver emits exact unified input shape with clamped values', () => {
+  const driver = createAiDriver(circuit, { pace: 0.9 })
+  const p = circuit.points[0]
+  const out = driver.update(
+    { x: p.x + p.nx * 50, z: p.z + p.nz * 50, yaw: Math.atan2(p.tx, p.tz), speed: 95 },
+    [],
+    1 / 120
+  )
+  assert.equal(out.source, 'ai')
+  assert.equal(typeof out.reset, 'boolean')
+  assert.ok(out.steer >= -1 && out.steer <= 1, `steer out of range: ${out.steer}`)
+  assert.ok(out.throttle >= 0 && out.throttle <= 1, `throttle out of range: ${out.throttle}`)
+  assert.ok(out.brake >= 0 && out.brake <= 1, `brake out of range: ${out.brake}`)
+  assert.ok(out.handbrake >= 0 && out.handbrake <= 1, `handbrake out of range: ${out.handbrake}`)
+})
+
+test('aiDriver steers right when offset left of centerline and left when offset right', () => {
+  const p = circuit.points[2]
+  const yaw = Math.atan2(p.tx, p.tz)
+
+  // Left of centerline is -nx, -nz (right normal is nx, nz) -> must steer RIGHT (+1)
+  const leftDriver = createAiDriver(circuit, { preferredLineOffset: 0 })
+  const leftOut = leftDriver.update(
+    { x: p.x - p.nx * 5, z: p.z - p.nz * 5, yaw, speed: 20 },
+    [],
+    1 / 120
+  )
+  assert.ok(leftOut.steer > 0.05, `expected right steer (>0), got ${leftOut.steer}`)
+
+  // Right of centerline is +nx, +nz -> must steer LEFT (-1)
+  const rightDriver = createAiDriver(circuit, { preferredLineOffset: 0 })
+  const rightOut = rightDriver.update(
+    { x: p.x + p.nx * 5, z: p.z + p.nz * 5, yaw, speed: 20 },
+    [],
+    1 / 120
+  )
+  assert.ok(rightOut.steer < -0.05, `expected left steer (<0), got ${rightOut.steer}`)
+})
+
+test('aiDriver brakes before high-curvature corners at high speed', () => {
+  const driver = createAiDriver(circuit, { pace: 0.9 })
+  let slowestIdx = 0
+  for (let i = 1; i < driver.targetSpeeds.length; i++) {
+    if (driver.targetSpeeds[i] < driver.targetSpeeds[slowestIdx]) slowestIdx = i
+  }
+  const approachIdx = (slowestIdx - 3 + circuit.points.length) % circuit.points.length
+  const p = circuit.points[approachIdx]
+  const out = driver.update(
+    { x: p.x, z: p.z, yaw: Math.atan2(p.tx, p.tz), speed: 60 },
+    [],
+    1 / 120
+  )
+  assert.ok(out.brake > 0, `expected braking > 0 approaching corner, got ${out.brake}`)
+  assert.equal(out.throttle, 0)
+})
+
+test('aiDriver applies lateral avoidance offset when a rival is directly ahead', () => {
+  const p = circuit.points[2]
+  const yaw = Math.atan2(p.tx, p.tz)
+  const rivalAheadRight = [{ x: p.x + p.tx * 8 + p.nx * 0.5, z: p.z + p.tz * 8 + p.nz * 0.5 }]
+  const rivalAheadLeft = [{ x: p.x + p.tx * 8 - p.nx * 0.5, z: p.z + p.tz * 8 - p.nz * 0.5 }]
+
+  const dLeft = createAiDriver(circuit, { preferredLineOffset: 0 })
+  const dRight = createAiDriver(circuit, { preferredLineOffset: 0 })
+  let outAvoidRight, outAvoidLeft
+  for (let i = 0; i < 60; i++) {
+    outAvoidLeft = dLeft.update({ x: p.x, z: p.z, yaw, speed: 25 }, rivalAheadRight, 1 / 60)
+    outAvoidRight = dRight.update({ x: p.x, z: p.z, yaw, speed: 25 }, rivalAheadLeft, 1 / 60)
+  }
+  assert.ok(outAvoidLeft.steer < outAvoidRight.steer, 'should steer left when rival is slightly right, and right when slightly left')
+})
+
+test('aiDriver emits reset once after prolonged stall for safe stuck recovery', () => {
+  const driver = createAiDriver(circuit, { stuckTimeout: 2.0, stuckSpeedThreshold: 1.0 })
+  const p = circuit.points[0]
+  const pose = { x: p.x, z: p.z, yaw: Math.atan2(p.tx, p.tz), speed: 0.1 }
+
+  let resetCount = 0
+  for (let i = 0; i < 20; i++) {
+    const out = driver.update(pose, [], 0.1)
+    if (out.reset) resetCount++
+  }
+  assert.equal(resetCount, 1, 'should emit reset exactly once at timeout')
+
+  const after = driver.update(pose, [], 0.1)
+  assert.equal(after.reset, false, 'should not spam reset on subsequent tick')
+})
+
+test('buildGridSlots creates 4 staggered non-overlapping slots with player on start line', () => {
+  const slots = buildGridSlots(circuit, DEFAULT_GRID_ROSTER)
+  assert.equal(slots.length, 4)
+  assert.equal(slots[0].isPlayer, true)
+  assert.equal(slots[0].x, circuit.start.x)
+  assert.equal(slots[0].z, circuit.start.z)
+
+  for (let i = 0; i < slots.length; i++) {
+    for (let j = i + 1; j < slots.length; j++) {
+      const dist = Math.hypot(slots[i].x - slots[j].x, slots[i].z - slots[j].z)
+      assert.ok(dist >= 5.0, `slots ${i} and ${j} too close: ${dist.toFixed(2)}m`)
+    }
+  }
+})
+
+test('standingsTracker sorts live grid, mid-race laps, and finished cars correctly', () => {
+  const slots = buildGridSlots(circuit, DEFAULT_GRID_ROSTER)
+  const tracker = createStandingsTracker(circuit, slots)
+
+  // Initial staggered grid: player at start (s=0) must be P1/4, AI behind start line must NOT wrap ahead!
+  const gridStates = slots.map((s) => ({
+    x: s.x,
+    z: s.z,
+    lap: 1,
+    completedLaps: 0,
+    checkpointsPassed: 0,
+    finished: false,
+    finishTime: Infinity,
+  }))
+  const sortedGrid = tracker.update(gridStates)
+  assert.equal(sortedGrid[0].id, 'player')
+  assert.equal(tracker.playerPosition, 1)
+  assert.equal(tracker.playerPositionLabel, 'P1/4')
+
+  // Mid-race: ai-2 is a lap ahead, ai-1 slightly ahead of player, ai-3 behind
+  const p0 = circuit.points[0]
+  const p5 = circuit.points[5]
+  const p10 = circuit.points[10]
+  const midStates = [
+    { x: p5.x, z: p5.z, lap: 1, completedLaps: 0, checkpointsPassed: 1, finished: false, finishTime: Infinity }, // player
+    { x: p10.x, z: p10.z, lap: 1, completedLaps: 0, checkpointsPassed: 1, finished: false, finishTime: Infinity }, // ai-1
+    { x: p0.x, z: p0.z, lap: 2, completedLaps: 1, checkpointsPassed: 0, finished: false, finishTime: Infinity }, // ai-2
+    { x: p0.x, z: p0.z, lap: 1, completedLaps: 0, checkpointsPassed: 0, finished: false, finishTime: Infinity }, // ai-3
+  ]
+  const sortedMid = tracker.update(midStates)
+  assert.deepEqual(sortedMid.map((e) => e.id), ['ai-2', 'ai-1', 'player', 'ai-3'])
+  assert.equal(tracker.playerPositionLabel, 'P3/4')
+
+  // Finished: finishTime breaks ties and beats unfinished cars
+  midStates[1].finished = true
+  midStates[1].finishTime = 120.5
+  midStates[0].finished = true
+  midStates[0].finishTime = 118.2
+  const sortedFin = tracker.update(midStates)
+  assert.deepEqual(sortedFin.slice(0, 2).map((e) => e.id), ['player', 'ai-1'])
+  assert.equal(tracker.playerPositionLabel, 'P1/4')
+})

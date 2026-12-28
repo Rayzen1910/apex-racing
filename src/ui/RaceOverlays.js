@@ -35,6 +35,13 @@ export function createRaceOverlays(root, { onPauseToggle, onResume, onRestart, o
           <thead><tr><th>Lap</th><th>Time</th><th>Status</th></tr></thead>
           <tbody id="res-laps"></tbody>
         </table>
+        <div id="res-standings-wrap" hidden>
+          <div class="race-subhead">CLASSIFICATION</div>
+          <table class="results-table">
+            <thead><tr><th>Pos</th><th>Driver</th><th>Team</th><th>Lap</th></tr></thead>
+            <tbody id="res-standings"></tbody>
+          </table>
+        </div>
         <div class="race-actions">
           <button id="results-retry" class="btn-primary" type="button">Retry</button>
         </div>
@@ -53,6 +60,8 @@ export function createRaceOverlays(root, { onPauseToggle, onResume, onRestart, o
   const resTotal = root.querySelector('#res-total')
   const resValid = root.querySelector('#res-valid')
   const resLaps = root.querySelector('#res-laps')
+  const resStandingsWrap = root.querySelector('#res-standings-wrap')
+  const resStandings = root.querySelector('#res-standings')
 
   pauseBtn.addEventListener('click', (e) => {
     e.stopPropagation()
@@ -121,6 +130,26 @@ export function createRaceOverlays(root, { onPauseToggle, onResume, onRestart, o
             tdStatus.className = entry.valid ? 'valid' : 'invalid'
             tr.append(tdLap, tdTime, tdStatus)
             resLaps.append(tr)
+          }
+          if (raceState.standings && raceState.standings.length > 1) {
+            resStandingsWrap.hidden = false
+            resStandings.innerHTML = ''
+            for (const row of raceState.standings) {
+              const tr = document.createElement('tr')
+              if (row.isPlayer) tr.className = 'is-player'
+              const tdPos = document.createElement('td')
+              tdPos.textContent = `P${row.position}`
+              const tdName = document.createElement('td')
+              tdName.textContent = row.name
+              const tdTeam = document.createElement('td')
+              tdTeam.textContent = row.team
+              const tdLap = document.createElement('td')
+              tdLap.textContent = row.finished ? 'FIN' : `L${row.lap}`
+              tr.append(tdPos, tdName, tdTeam, tdLap)
+              resStandings.append(tr)
+            }
+          } else {
+            resStandingsWrap.hidden = true
           }
         } else if (phase !== 'finished') {
           renderedResultsCount = -1

@@ -1,9 +1,13 @@
 // Temporary procedural model. Visual only.
 import { Group, Mesh, BoxGeometry, CylinderGeometry, SphereGeometry, TorusGeometry, MeshLambertMaterial, Vector3 } from 'three'
 
-export function createCarView(scene, cfg) {
+export function createCarView(scene, cfg, livery = {}) {
   const mat = (c) => new MeshLambertMaterial({ color: c })
-  const red = mat(0xd7263d), dark = mat(0x16181c), white = mat(0xf2f2f2), metal = mat(0x9aa3ad)
+  const red = mat(livery.primary ?? 0xd7263d)
+  const dark = mat(0x16181c)
+  const white = mat(livery.accent ?? 0xf2f2f2)
+  const helmetMat = mat(livery.helmet ?? 0xf2f2f2)
+  const metal = mat(0x9aa3ad)
   const chassis = new Group()
   const add = (geo, m, x, y, z, parent = chassis) => { const o = new Mesh(geo, m); o.position.set(x, y, z); parent.add(o); return o }
   const box = (w, h, d, m, x, y, z, p) => add(new BoxGeometry(w, h, d), m, x, y, z, p)
@@ -21,7 +25,7 @@ export function createCarView(scene, cfg) {
   box(1.9, 0.05, 0.42, white, 0, -0.08, 2.45); box(1.8, 0.04, 0.2, red, 0, 0.03, 2.3) // front wing
   box(1.35, 0.06, 0.42, white, 0, 0.72, -2.15); box(1.35, 0.04, 0.2, red, 0, 0.56, -2.25) // rear wing
   box(0.42, 0.45, 1.3, red, 0, 0.3, -0.95)                       // engine cover
-  add(new SphereGeometry(0.17, 12, 10), white, 0, 0.36, 0.1)     // driver helmet
+  add(new SphereGeometry(0.17, 12, 10), helmetMat, 0, 0.36, 0.1)     // driver helmet
   const halo = add(new TorusGeometry(0.3, 0.03, 6, 16, Math.PI), dark, 0, 0.45, 0.35); halo.rotation.x = Math.PI / 2
   box(0.05, 0.3, 0.05, dark, 0, 0.32, 0.65)
   scene.add(chassis)
