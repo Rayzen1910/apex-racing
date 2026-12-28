@@ -1,0 +1,37 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>APEX RACING</title><style>
+html,body{margin:0;height:100%;overflow:hidden;background:#101820;color:#fff;font:14px system-ui}
+html{overscroll-behavior:none}
+canvas{display:block;touch-action:none}
+#dash{position:fixed;left:12px;bottom:calc(12px + env(safe-area-inset-bottom));background:#101820d9;padding:10px 14px;border-radius:8px}
+#dash b{font-size:28px}#dash label{display:flex;justify-content:space-between;gap:8px}#dash meter,#dash input{width:110px}
+#debug,#help{position:fixed;left:12px;top:env(safe-area-inset-top);margin:8px 0;background:#101820b3;padding:6px 8px}
+#help{left:auto;right:12px}
+#dash input{width:90px}
+body.touch{overscroll-behavior:none;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none}
+body.mobile #help{display:none}
+body.touch:not(.mobile) #help{top:60px;right:8px;left:auto;max-width:45%}
+body.touch #dash{display:grid;grid-template-columns:repeat(3,auto);gap:0 12px;align-items:baseline;left:8px;right:auto;bottom:auto;top:calc(8px + env(safe-area-inset-top));max-width:calc(100% - 110px);font-size:12px;padding:6px 10px}
+body.touch #dash b{font-size:20px}body.touch #dash input{width:60px}
+#stick{opacity:.6;position:fixed;left:0;bottom:0;width:46%;height:55%;touch-action:none}
+#stick span{position:absolute;left:24px;bottom:calc(24px + env(safe-area-inset-bottom));pointer-events:none}
+#touch button{position:fixed;touch-action:none;border:2px solid #fff8;background:#101820a6;color:#fff;font:600 15px system-ui;border-radius:50%;width:84px;height:84px;bottom:calc(20px + env(safe-area-inset-bottom))}
+#touch button.on{background:#d7263d}
+#t-throttle{right:calc(16px + env(safe-area-inset-right))}
+#t-brake{right:calc(112px + env(safe-area-inset-right))}
+#touch #t-reset{bottom:auto;top:calc(8px + env(safe-area-inset-top));right:8px;width:auto;height:44px;border-radius:8px;padding:0 14px}
+@media (max-width:420px){#touch button{width:72px;height:72px}#t-brake{right:96px}}
+#settings{position:fixed;right:12px;bottom:calc(12px + env(safe-area-inset-bottom));z-index:20;display:flex;flex-direction:column;align-items:flex-end;gap:8px;font-variant-numeric:tabular-nums}
+#settings-btn{background:#0E1116e6;color:#fff;border:1px solid #ffffff33;border-radius:6px;padding:6px 10px;font:600 12px system-ui;cursor:pointer}
+#settings-panel{background:#0E1116f0;border:1px solid #ffffff26;border-radius:8px;padding:10px 12px;min-width:210px;display:flex;flex-direction:column;gap:8px;font-size:12px}
+#settings-panel[hidden]{display:none}
+#settings-panel .set-head{display:flex;justify-content:space-between;align-items:center;border-bottom:1px solid #ffffff1a;padding-bottom:4px}
+#set-active-device{color:#16C784;font-weight:600}
+#settings-panel label{display:flex;justify-content:space-between;align-items:center;gap:8px}
+#settings-panel select,#settings-panel input{background:#181D25;color:#fff;border:1px solid #ffffff26;border-radius:4px}
+#settings-panel input[type=range]{width:92px}
+#set-reset{background:#E1062C;color:#fff;border:0;border-radius:5px;padding:6px;font:600 12px system-ui;cursor:pointer}
+body.touch #settings{top:calc(58px + env(safe-area-inset-top));right:8px;bottom:auto}
+</style></head><body><div id="hud"></div><div id="touch"></div><div id="settings"></div>
+<script type="module" src="/src/main.js"></script></body></html>
