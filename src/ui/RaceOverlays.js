@@ -7,18 +7,19 @@ export function formatRaceTime(seconds) {
   return `${mins}:${String(secs).padStart(2, '0')}.${String(ms).padStart(3, '0')}`
 }
 
-export function createRaceOverlays(root, { onPauseToggle, onResume, onRestart, onOpenControls }) {
+export function createRaceOverlays(root, { onPauseToggle, onResume, onRestart, onOpenControls, onMainMenu }) {
   root.innerHTML = `
     <button id="pause-btn" type="button" aria-label="Pause race">Pause</button>
     <div id="countdown-overlay" hidden aria-live="assertive"><span id="countdown-text"></span></div>
     <div id="pause-overlay" class="race-modal" hidden role="dialog" aria-modal="true" aria-labelledby="pause-title">
       <div class="race-card">
-        <div class="race-kicker">TIME TRIAL</div>
+        <div id="pause-kicker" class="race-kicker">TIME TRIAL</div>
         <h2 id="pause-title">PAUSED</h2>
         <div class="race-actions">
           <button id="pause-resume" class="btn-primary" type="button">Resume</button>
           <button id="pause-restart" type="button">Restart</button>
           <button id="pause-controls" type="button">Controls</button>
+          <button id="pause-menu" type="button">Main Menu</button>
         </div>
       </div>
     </div>
@@ -44,6 +45,7 @@ export function createRaceOverlays(root, { onPauseToggle, onResume, onRestart, o
         </div>
         <div class="race-actions">
           <button id="results-retry" class="btn-primary" type="button">Retry</button>
+          <button id="results-menu" type="button">Main Menu</button>
         </div>
       </div>
     </div>`
@@ -52,6 +54,8 @@ export function createRaceOverlays(root, { onPauseToggle, onResume, onRestart, o
   const { signal } = abort
 
   const pauseBtn = root.querySelector('#pause-btn')
+  const pauseKicker = root.querySelector('#pause-kicker')
+  const resultsTitle = root.querySelector('#results-title')
   const countdownEl = root.querySelector('#countdown-overlay')
   const countdownText = root.querySelector('#countdown-text')
   const pauseEl = root.querySelector('#pause-overlay')
@@ -80,9 +84,17 @@ export function createRaceOverlays(root, { onPauseToggle, onResume, onRestart, o
     e.stopPropagation()
     onOpenControls?.()
   }, { signal })
+  root.querySelector('#pause-menu').addEventListener('click', (e) => {
+    e.stopPropagation()
+    onMainMenu?.()
+  }, { signal })
   root.querySelector('#results-retry').addEventListener('click', (e) => {
     e.stopPropagation()
     onRestart?.()
+  }, { signal })
+  root.querySelector('#results-menu').addEventListener('click', (e) => {
+    e.stopPropagation()
+    onMainMenu?.()
   }, { signal })
 
   for (const modal of [pauseEl, resultsEl]) {
@@ -92,12 +104,33 @@ export function createRaceOverlays(root, { onPauseToggle, onResume, onRestart, o
 
   let lastPhase = ''
   let lastCountdown = ''
+  let lastModeLabel = ''
   let renderedResultsCount = -1
+  let menuOpen = false
 
   return {
+    setMenuOpen(open) {
+      menuOpen = Boolean(open)
+      if (menuOpen) {
+        pauseEl.hidden = true
+        resultsEl.hidden = true
+        pauseBtn.hidden = true
+        countdownEl.hidden = true
+        lastPhase = ''
+        lastCountdown = ''
+      }
+    },
     update(raceState) {
+      if (menuOpen) return
       const phase = raceState.phase
       const cd = raceState.countdownDisplay || ''
+      const modeLabel = raceState.modeLabel || 'TIME TRIAL'
+
+      if (lastModeLabel !== modeLabel) {
+        lastModeLabel = modeLabel
+        pauseKicker.textContent = modeLabel
+        resultsTitle.textContent = `${modeLabel} RESULTS`
+      }
 
       if (lastCountdown !== cd) {
         lastCountdown = cd

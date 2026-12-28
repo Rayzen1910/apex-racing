@@ -25,13 +25,17 @@ def expect(g, name, predicate, timeout=8):
 
 def run(browser):
     errors = []
-    def page(init=None, **kw):
+    def page(init=None, auto_start=True, **kw):
         context = browser.new_context(**kw)
         if init: context.add_init_script(init)
         g = context.new_page()
         g.on('console', lambda m: m.type in ('error', 'warning') and 'GPU stall' not in m.text and errors.append(m.text))
         g.on('pageerror', lambda e: errors.append(str(e)))
-        g.goto(URL); g.wait_for_selector('#speed'); g.wait_for_timeout(1000)
+        g.goto(URL); g.wait_for_selector('#main-menu'); g.wait_for_timeout(400)
+        if auto_start:
+            g.click('#menu-play')
+            g.wait_for_selector('#main-menu', state='hidden')
+            g.wait_for_timeout(600)
         return g
     def touchpad(g):
         cdp = g.context.new_cdp_session(g)
@@ -40,7 +44,23 @@ def run(browser):
         r = g.locator(sel).bounding_box()
         return r['x'] + r['width'] / 2, r['y'] + r['height'] / 2
 
-    g = page(viewport={'width': 900, 'height': 450})
+    # Phase 6: Main Menu & mode selection checks
+    g = page(auto_start=False, viewport={'width': 900, 'height': 450})
+    check('menu: visible at launch with TIME TRIAL, GRAND PRIX, disabled CAREER',
+          g.is_visible('#main-menu')
+          and g.locator('[data-mode="time_trial"]').is_visible()
+          and g.locator('[data-mode="grand_prix"]').is_visible()
+          and g.locator('[data-mode="career"]').is_disabled()
+          and 'ROADMAP' in g.locator('[data-mode="career"]').inner_text())
+    g.click('[data-laps="5"]'); g.wait_for_timeout(100)
+    check('menu: lap selector updates active pill',
+          g.locator('[data-laps="5"]').get_attribute('aria-pressed') == 'true')
+    g.click('[data-laps="3"]'); g.wait_for_timeout(100)
+    g.click('#menu-controls'); g.wait_for_timeout(150)
+    check('menu: CONTROLS opens settings panel', g.is_visible('#settings-panel'))
+    g.click('#settings-btn'); g.wait_for_timeout(100)
+    g.click('#menu-play'); g.wait_for_selector('#main-menu', state='hidden'); g.wait_for_timeout(600)
+
     check('desktop: no touch controls, help visible', g.locator('#t-throttle').count() == 0 and g.is_visible('#help'))
     g.keyboard.down('w'); expect(g, 'keyboard: W accelerates', lambda s: s['speed'] > 30 and s['thr'] == 100)
     for key, want, sign in (('a', -1, 1), ('d', 1, -1)):
@@ -73,6 +93,28 @@ def run(browser):
     g.keyboard.down('w'); g.wait_for_timeout(400)
     check('countdown: gates launch input until GO', state(g)['speed'] == 0, state(g))
     g.keyboard.up('w')
+
+    # Phase 6: switch between Time Trial and Grand Prix via Pause -> Main Menu
+    g.keyboard.press('p'); g.wait_for_timeout(150)
+    check('pause: Main Menu button visible', g.is_visible('#pause-menu'))
+    g.click('#pause-menu'); g.wait_for_timeout(200)
+    check('menu: Pause Main Menu returns to menu', g.is_visible('#main-menu'))
+    g.click('[data-mode="grand_prix"]'); g.click('[data-laps="1"]'); g.wait_for_timeout(100)
+    g.click('#menu-play'); g.wait_for_selector('#main-menu', state='hidden'); g.wait_for_timeout(250)
+    check('mode switch: GRAND PRIX sets label, P1/4, and 1 lap',
+          'GRAND PRIX' in g.inner_text('#mode-row')
+          and 'P1/4' in g.inner_text('#pos-label')
+          and '/1' in g.inner_text('#lap-total'),
+          g.inner_text('#mode-row') + ' | ' + g.inner_text('#lap-total'))
+    g.keyboard.press('p'); g.wait_for_timeout(150)
+    g.click('#pause-menu'); g.wait_for_timeout(200)
+    g.click('[data-mode="time_trial"]'); g.click('[data-laps="3"]'); g.wait_for_timeout(100)
+    g.click('#menu-play'); g.wait_for_selector('#main-menu', state='hidden'); g.wait_for_timeout(250)
+    check('mode switch: back to TIME TRIAL sets P1/1 and 3 laps',
+          'TIME TRIAL' in g.inner_text('#mode-row')
+          and 'P1/1' in g.inner_text('#pos-label')
+          and '/3' in g.inner_text('#lap-total'),
+          g.inner_text('#mode-row') + ' | ' + g.inner_text('#lap-total'))
 
     # touchscreen laptop: touch exists, but the primary pointer is a mouse
     # Chromium emulation reports a coarse primary pointer whenever touch is on, so stub that one query

@@ -16,12 +16,22 @@ import { createCircuitPhysics } from './tracks/circuitPhysics.js'
 import { createCircuitView } from './tracks/circuitView.js'
 import { createLapTracker } from './race/lapTracker.js'
 import { createRaceSession, createOffTrackChecker, RACE_PHASES } from './race/raceSession.js'
+import {
+  DEFAULT_MODE_ID,
+  DEFAULT_LAP_COUNT,
+  getGameMode,
+  validateLapCount,
+  loadRecords,
+  recordLapTime,
+  recordSessionResult,
+} from './race/gameModes.js'
 import { createTelemetry } from './race/telemetry.js'
 import { buildGridSlots, DEFAULT_GRID_ROSTER } from './ai/gridConfig.js'
 import { createAiDriver } from './ai/aiDriver.js'
 import { createStandingsTracker } from './ai/standings.js'
 import { createHud } from './ui/Hud.js'
 import { createRaceOverlays } from './ui/RaceOverlays.js'
+import { createMainMenu } from './ui/MainMenu.js'
 import { createSettingsPanel } from './ui/SettingsPanel.js'
 import { createTouchMode } from './controls/touchMode.js'
 import { createTouchControls } from './ui/TouchControls.js'
@@ -41,11 +51,19 @@ const circuit = createCircuitData()
 const circuitPhysics = createCircuitPhysics(world, circuit)
 const circuitView = createCircuitView(circuit)
 scene.add(circuitView.group)
+let records = loadRecords()
+let currentMode = getGameMode(DEFAULT_MODE_ID)
+let currentLaps = DEFAULT_LAP_COUNT
+let aiActive = currentMode.aiCount > 0
+let inMenu = true
+
 const isOffTrack = createOffTrackChecker(circuit)
 const gridSlots = buildGridSlots(circuit, DEFAULT_GRID_ROSTER)
 const raceSession = createRaceSession(circuit.checkpoints, {
   isOffTrack,
-  positionLabel: `P1/${gridSlots.length}`,
+  totalLaps: currentLaps,
+  modeLabel: currentMode.label,
+  positionLabel: aiActive ? `P1/${gridSlots.length}` : 'P1/1',
 })
 const car = createFormulaCar(world)
 const START = [gridSlots[0].x, gridSlots[0].z, gridSlots[0].yaw]
@@ -92,6 +110,11 @@ const aiRivalLists = aiRacers.map((_, aiIdx) =>
 )
 const updateStandings = () => {
   const pState = raceSession.state
+  if (!aiActive) {
+    raceSession.state.standings = null
+    raceSession.state.positionLabel = 'P1/1'
+    return
+  }
   const ps = standingStates[0]
   ps.x = car.body.position.x
   ps.z = car.body.position.z
@@ -143,6 +166,25 @@ let touchControls = null, debugWanted = true
 // never leave a pedal or the stick stuck when focus, pause, finish, or layout changes
 const release = () => { controls.clear(); touchControls?.release() }
 
+const setAiActive = (active) => {
+  if (aiActive === active) return
+  aiActive = active
+  for (let i = 0; i < aiRacers.length; i++) {
+    const ai = aiRacers[i]
+    ai.view.setVisible(active)
+    if (active) {
+      if (!world.bodies.includes(ai.car.body)) world.addBody(ai.car.body)
+    } else {
+      if (world.bodies.includes(ai.car.body)) world.removeBody(ai.car.body)
+    }
+  }
+}
+// Apply initial Time Trial visibility & physics state (0 active AI).
+for (let i = 0; i < aiRacers.length; i++) {
+  aiRacers[i].view.setVisible(aiActive)
+  if (!aiActive) world.removeBody(aiRacers[i].car.body)
+}
+
 const resetCarToStart = () => {
   car.reset(...START)
   prev.copy(car.body.position); prevQ.copy(car.body.quaternion)
@@ -171,7 +213,34 @@ const doRestart = () => {
   updateStandings()
 }
 const doPauseToggle = () => {
+  if (inMenu) return
   if (raceSession.togglePause()) release()
+}
+const openMainMenu = () => {
+  release()
+  inMenu = true
+  overlays.setMenuOpen(true)
+  mainMenu.show(records)
+}
+const startMode = (modeId, lapCount) => {
+  release()
+  currentMode = getGameMode(modeId)
+  currentLaps = validateLapCount(lapCount)
+  setAiActive(currentMode.aiCount > 0)
+  resetCarToStart()
+  resetAiGrid()
+  standings.reset()
+  raceSession.configure({
+    totalLaps: currentLaps,
+    modeLabel: currentMode.label,
+    positionLabel: aiActive ? `P1/${gridSlots.length}` : 'P1/1',
+  })
+  raceSession.restart(car.body.position.x, car.body.position.z)
+  prevPhase = raceSession.state.phase
+  updateStandings()
+  inMenu = false
+  mainMenu.hide()
+  overlays.setMenuOpen(false)
 }
 const overlays = createRaceOverlays(document.getElementById('overlays'), {
   onPauseToggle: doPauseToggle,
@@ -179,6 +248,17 @@ const overlays = createRaceOverlays(document.getElementById('overlays'), {
     raceSession.resume()
   },
   onRestart: doRestart,
+  onOpenControls() {
+    settingsPanel.open()
+  },
+  onMainMenu: openMainMenu,
+})
+overlays.setMenuOpen(inMenu)
+const mainMenu = createMainMenu(document.getElementById('main-menu-root'), {
+  initialMode: currentMode.id,
+  initialLaps: currentLaps,
+  initialRecords: records,
+  onPlay: startMode,
   onOpenControls() {
     settingsPanel.open()
   },
@@ -224,44 +304,56 @@ const stepper = createStepper(FIXED_STEP, (dt) => {
   prev.copy(car.body.position); prevQ.copy(car.body.quaternion)
   const isRunning = raceSession.state.phase === RACE_PHASES.RUNNING
   car.update(activeInput, dt)
-  for (let i = 0; i < aiRacers.length; i++) {
-    const ai = aiRacers[i]
-    ai.prev.copy(ai.car.body.position)
-    ai.prevQ.copy(ai.car.body.quaternion)
-    let aiInput = GATED_AI_INPUT
-    if (isRunning && !ai.finished) {
-      ai.car.body.quaternion.vmult(FWD_AXIS, aiFwd)
-      ai.pose.x = ai.car.body.position.x
-      ai.pose.z = ai.car.body.position.z
-      ai.pose.yaw = Math.atan2(aiFwd.x, aiFwd.z)
-      ai.pose.speed = ai.car.state.speed
-      aiInput = ai.driver.update(ai.pose, aiRivalLists[i], dt)
-      if (aiInput.reset) {
-        const rec = ai.driver.getRecoveryPose(ai.pose.x, ai.pose.z)
-        ai.car.reset(rec.x, rec.z, rec.yaw)
-        ai.prev.copy(ai.car.body.position)
-        ai.prevQ.copy(ai.car.body.quaternion)
-        ai.tracker.seed(ai.car.body.position.x, ai.car.body.position.z)
-        aiInput = GATED_AI_INPUT
+  if (aiActive) {
+    for (let i = 0; i < aiRacers.length; i++) {
+      const ai = aiRacers[i]
+      ai.prev.copy(ai.car.body.position)
+      ai.prevQ.copy(ai.car.body.quaternion)
+      let aiInput = GATED_AI_INPUT
+      if (isRunning && !ai.finished) {
+        ai.car.body.quaternion.vmult(FWD_AXIS, aiFwd)
+        ai.pose.x = ai.car.body.position.x
+        ai.pose.z = ai.car.body.position.z
+        ai.pose.yaw = Math.atan2(aiFwd.x, aiFwd.z)
+        ai.pose.speed = ai.car.state.speed
+        aiInput = ai.driver.update(ai.pose, aiRivalLists[i], dt)
+        if (aiInput.reset) {
+          const rec = ai.driver.getRecoveryPose(ai.pose.x, ai.pose.z)
+          ai.car.reset(rec.x, rec.z, rec.yaw)
+          ai.prev.copy(ai.car.body.position)
+          ai.prevQ.copy(ai.car.body.quaternion)
+          ai.tracker.seed(ai.car.body.position.x, ai.car.body.position.z)
+          aiInput = GATED_AI_INPUT
+        }
       }
+      ai.car.update(aiInput, dt)
     }
-    ai.car.update(aiInput, dt)
   }
   world.step(dt)
   if (isRunning) {
     telemetry.step(car.state, dt)
-    for (let i = 0; i < aiRacers.length; i++) {
-      const ai = aiRacers[i]
-      if (!ai.finished) {
-        const tState = ai.tracker.step(ai.car.body.position.x, ai.car.body.position.z, dt)
-        if (tState.lapJustCompleted && tState.lap - 1 >= raceSession.state.totalLaps) {
-          ai.finished = true
-          ai.finishTime = raceSession.state.totalTime
+    if (aiActive) {
+      for (let i = 0; i < aiRacers.length; i++) {
+        const ai = aiRacers[i]
+        if (!ai.finished) {
+          const tState = ai.tracker.step(ai.car.body.position.x, ai.car.body.position.z, dt)
+          if (tState.lapJustCompleted && tState.lap - 1 >= raceSession.state.totalLaps) {
+            ai.finished = true
+            ai.finishTime = raceSession.state.totalTime
+          }
         }
       }
     }
   }
   raceSession.step(car.body.position.x, car.body.position.z, dt)
+  if (raceSession.state.lapJustCompleted) {
+    const lastEntry = raceSession.state.completedLaps[raceSession.state.completedLaps.length - 1]
+    if (lastEntry && lastEntry.valid) {
+      const saved = recordLapTime(currentMode.id, lastEntry.time, true)
+      records = saved.records
+      if (saved.updated) mainMenu.updateRecords(records)
+    }
+  }
   updateStandings()
 })
 
@@ -276,26 +368,41 @@ let frameMs = 16.7, debugAge = 1
 startLoop(renderer, (dt) => {
   input = controls.read()
   const phase = raceSession.state.phase
-  if (phase === RACE_PHASES.RUNNING && input.reset) {
+  if (!inMenu && phase === RACE_PHASES.RUNNING && input.reset) {
     resetCarToStart()
     raceSession.resetCurrentLap(car.body.position.x, car.body.position.z)
   }
-  if (phase !== RACE_PHASES.PAUSED) {
+  if (!inMenu && phase !== RACE_PHASES.PAUSED) {
     activeInput = phase === RACE_PHASES.RUNNING ? input : GATED_INPUT
     const alpha = stepper(dt)
     if (prevPhase !== RACE_PHASES.FINISHED && raceSession.state.phase === RACE_PHASES.FINISHED) {
       release()
+      const playerStanding = raceSession.state.standings?.find((r) => r.isPlayer)
+      const saved = recordSessionResult(currentMode.id, {
+        lapCount: currentLaps,
+        totalTime: raceSession.state.totalTime,
+        bestLapTime: raceSession.state.bestLapTime,
+        validLaps: raceSession.state.validLaps,
+        position: playerStanding?.position ?? 1,
+      })
+      records = saved.records
+      if (saved.updated) mainMenu.updateRecords(records)
     }
     prev.lerp(car.body.position, alpha, pos)
     prevQ.slerp(car.body.quaternion, alpha, quat)
     view.sync(pos, quat, car.vehicle)
-    for (let i = 0; i < aiRacers.length; i++) {
-      const ai = aiRacers[i]
-      ai.prev.lerp(ai.car.body.position, alpha, ai.pos)
-      ai.prevQ.slerp(ai.car.body.quaternion, alpha, ai.quat)
-      ai.view.sync(ai.pos, ai.quat, ai.car.vehicle)
+    if (aiActive) {
+      for (let i = 0; i < aiRacers.length; i++) {
+        const ai = aiRacers[i]
+        ai.prev.lerp(ai.car.body.position, alpha, ai.pos)
+        ai.prevQ.slerp(ai.car.body.quaternion, alpha, ai.quat)
+        ai.view.sync(ai.pos, ai.quat, ai.car.vehicle)
+      }
     }
     chase.update(view.chassis, car.state.kmh, dt)
+  } else if (inMenu) {
+    view.sync(car.body.position, car.body.quaternion, car.vehicle)
+    chase.update(view.chassis, 0, dt)
   }
   prevPhase = raceSession.state.phase
 

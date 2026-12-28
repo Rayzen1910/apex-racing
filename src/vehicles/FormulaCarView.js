@@ -48,6 +48,10 @@ export function createCarView(scene, cfg, livery = {}) {
 
   return {
     chassis,
+    setVisible(visible) {
+      chassis.visible = visible
+      for (let i = 0; i < wheels.length; i++) wheels[i].visible = visible
+    },
     sync(position, quaternion, vehicle) {
       chassis.position.copy(position)
       chassis.quaternion.copy(quaternion)

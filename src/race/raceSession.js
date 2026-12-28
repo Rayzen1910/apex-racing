@@ -148,6 +148,21 @@ export function createRaceSession(checkpoints, options = {}) {
       if (x !== null && z !== null) tracker.seed(x, z)
       syncFromTracker()
     },
+    // Update mode/lap configuration before restarting a new session.
+    configure(next = {}) {
+      if (next.totalLaps != null) {
+        cfg.totalLaps = next.totalLaps
+        state.totalLaps = cfg.totalLaps
+      }
+      if (next.modeLabel != null) {
+        cfg.modeLabel = next.modeLabel
+        state.modeLabel = cfg.modeLabel
+      }
+      if (next.positionLabel != null) {
+        cfg.positionLabel = next.positionLabel
+        state.positionLabel = cfg.positionLabel
+      }
+    },
     // Full restart: returns to countdown with clean timers, checkpoints, and results.
     restart(x = null, z = null) {
       tracker.reset(true)
