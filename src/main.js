@@ -13,9 +13,10 @@ import { createCarView } from './vehicles/FormulaCarView.js'
 import { createCircuitData } from './tracks/circuitData.js'
 import { createCircuitPhysics } from './tracks/circuitPhysics.js'
 import { createCircuitView } from './tracks/circuitView.js'
-import { createLapTracker } from './race/lapTracker.js'
+import { createRaceSession, createOffTrackChecker, RACE_PHASES } from './race/raceSession.js'
 import { createTelemetry } from './race/telemetry.js'
 import { createHud } from './ui/Hud.js'
+import { createRaceOverlays } from './ui/RaceOverlays.js'
 import { createSettingsPanel } from './ui/SettingsPanel.js'
 import { createTouchMode } from './controls/touchMode.js'
 import { createTouchControls } from './ui/TouchControls.js'
@@ -35,11 +36,12 @@ const circuit = createCircuitData()
 const circuitPhysics = createCircuitPhysics(world, circuit)
 const circuitView = createCircuitView(circuit)
 scene.add(circuitView.group)
-const lapTracker = createLapTracker(circuit.checkpoints)
+const isOffTrack = createOffTrackChecker(circuit)
+const raceSession = createRaceSession(circuit.checkpoints, { isOffTrack })
 const car = createFormulaCar(world)
 const START = [circuit.start.x, circuit.start.z]
 car.reset(...START)
-lapTracker.seed(car.body.position.x, car.body.position.z)
+raceSession.seed(car.body.position.x, car.body.position.z)
 const view = createCarView(scene, car.cfg)
 const chase = createChaseCamera(camera)
 const composer = createComposer(renderer, scene, camera)
@@ -66,6 +68,33 @@ const settingsPanel = createSettingsPanel(document.getElementById('settings'), {
   },
 })
 let touchControls = null, debugWanted = true
+// never leave a pedal or the stick stuck when focus, pause, finish, or layout changes
+const release = () => { controls.clear(); touchControls?.release() }
+
+const resetCarToStart = () => {
+  car.reset(...START)
+  prev.copy(car.body.position); prevQ.copy(car.body.quaternion)
+  chase.snap()
+}
+const doRestart = () => {
+  release()
+  resetCarToStart()
+  raceSession.restart(car.body.position.x, car.body.position.z)
+}
+const doPauseToggle = () => {
+  if (raceSession.togglePause()) release()
+}
+const overlays = createRaceOverlays(document.getElementById('overlays'), {
+  onPauseToggle: doPauseToggle,
+  onResume() {
+    raceSession.resume()
+  },
+  onRestart: doRestart,
+  onOpenControls() {
+    settingsPanel.open()
+  },
+})
+
 const touchMode = createTouchMode({
   target: window,
   matches: (q) => matchMedia(q).matches,
@@ -83,20 +112,30 @@ const touchMode = createTouchMode({
   },
 })
 document.body.classList.toggle('mobile', touchMode.mobile)
-// never leave a pedal or the stick stuck when focus or layout changes
-const release = () => { controls.clear(); touchControls?.release() }
 for (const type of ['blur', 'pagehide', 'orientationchange']) addEventListener(type, release)
 document.addEventListener('visibilitychange', () => document.hidden && release())
+addEventListener('keydown', (e) => {
+  if (e.repeat || e.ctrlKey || e.metaKey) return
+  if (e.code === 'Escape' || e.code === 'KeyP') {
+    e.preventDefault()
+    doPauseToggle()
+  }
+})
 
 let input = controls.read()
+const GATED_INPUT = { throttle: 0, brake: 1, steer: 0, handbrake: false, reset: false, source: '' }
+let activeInput = GATED_INPUT
+let prevPhase = raceSession.state.phase
 const prev = car.body.position.clone(), prevQ = car.body.quaternion.clone()
 const pos = prev.clone(), quat = prevQ.clone()
 const stepper = createStepper(FIXED_STEP, (dt) => {
   prev.copy(car.body.position); prevQ.copy(car.body.quaternion)
-  car.update(input, dt)
+  car.update(activeInput, dt)
   world.step(dt)
-  telemetry.step(car.state, dt)
-  lapTracker.step(car.body.position.x, car.body.position.z, dt)
+  if (raceSession.state.phase === RACE_PHASES.RUNNING) {
+    telemetry.step(car.state, dt)
+  }
+  raceSession.step(car.body.position.x, car.body.position.z, dt)
 })
 
 addEventListener('resize', () => {
@@ -109,21 +148,27 @@ addEventListener('resize', () => {
 let frameMs = 16.7, debugAge = 1
 startLoop(renderer, (dt) => {
   input = controls.read()
-  if (input.reset) {
-    car.reset(...START)
-    prev.copy(car.body.position); prevQ.copy(car.body.quaternion)
-    lapTracker.reset(false)
-    lapTracker.seed(car.body.position.x, car.body.position.z)
-    chase.snap()
+  const phase = raceSession.state.phase
+  if (phase === RACE_PHASES.RUNNING && input.reset) {
+    resetCarToStart()
+    raceSession.resetCurrentLap(car.body.position.x, car.body.position.z)
   }
-  const alpha = stepper(dt)
-  prev.lerp(car.body.position, alpha, pos)
-  prevQ.slerp(car.body.quaternion, alpha, quat)
-  view.sync(pos, quat, car.vehicle)
-  chase.update(view.chassis, car.state.kmh, dt)
+  if (phase !== RACE_PHASES.PAUSED) {
+    activeInput = phase === RACE_PHASES.RUNNING ? input : GATED_INPUT
+    const alpha = stepper(dt)
+    if (prevPhase !== RACE_PHASES.FINISHED && raceSession.state.phase === RACE_PHASES.FINISHED) {
+      release()
+    }
+    prev.lerp(car.body.position, alpha, pos)
+    prevQ.slerp(car.body.quaternion, alpha, quat)
+    view.sync(pos, quat, car.vehicle)
+    chase.update(view.chassis, car.state.kmh, dt)
+  }
+  prevPhase = raceSession.state.phase
 
   frameMs += (dt * 1000 - frameMs) * 0.05
-  hud.update(car.state, controls.last, lapTracker.state)
+  hud.update(car.state, controls.last, raceSession.state)
+  overlays.update(raceSession.state)
   settingsPanel.updateActiveDevice(controls.last, gamepad.connected)
   debugAge += dt
   if (!hud.debug.hidden && debugAge > 0.1) {

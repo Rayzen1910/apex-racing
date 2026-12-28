@@ -44,15 +44,35 @@ def run(browser):
     check('desktop: no touch controls, help visible', g.locator('#t-throttle').count() == 0 and g.is_visible('#help'))
     g.keyboard.down('w'); expect(g, 'keyboard: W accelerates', lambda s: s['speed'] > 30 and s['thr'] == 100)
     for key, want, sign in (('a', -1, 1), ('d', 1, -1)):
+        g.keyboard.up('w'); g.keyboard.press('r'); g.wait_for_timeout(300)
+        g.keyboard.down('w'); expect(g, f'keyboard: {key.upper()} moving', lambda s: s['speed'] > 20)
         g.keyboard.down(key); expect(g, f'keyboard: {key.upper()} reaches full lock', lambda s: s['steer'] == want)
         g.wait_for_timeout(500)
         yaw = float(g.inner_text('#debug').split('yaw ')[1].split()[0])
         check(f'keyboard: {key.upper()} turns the car the right way', yaw * sign > 0.05, yaw)
         g.keyboard.up(key); expect(g, f'keyboard: {key.upper()} release centres', lambda s: s['steer'] == 0)
+    g.keyboard.up('w'); g.keyboard.press('r'); g.wait_for_timeout(300)
+    g.keyboard.down('w'); expect(g, 'keyboard: accelerating before brake', lambda s: s['speed'] > 20)
     g.keyboard.up('w'); g.keyboard.down('s'); expect(g, 'keyboard: S brakes', lambda s: s['brk'] == 100)
-    g.keyboard.up('s'); g.keyboard.down('w'); expect(g, 'keyboard: moving again', lambda s: s['speed'] > 30)
+    g.keyboard.up('s'); g.keyboard.down('w'); expect(g, 'keyboard: moving again', lambda s: s['speed'] > 20)
     g.evaluate("window.dispatchEvent(new Event('blur'))"); expect(g, 'blur releases held key', lambda s: s['thr'] == 0)
     g.keyboard.up('w'); g.keyboard.press('r'); expect(g, 'keyboard: R resets', lambda s: s['speed'] == 0)
+
+    # Phase 4: pause / resume / restart overlay checks
+    check('race HUD: mode label and validity visible', 'TIME TRIAL' in g.inner_text('#mode-row') and g.is_visible('#lapvalid'))
+    g.keyboard.press('p'); g.wait_for_timeout(150)
+    check('pause: P opens pause modal', g.is_visible('#pause-overlay'))
+    g.click('#pause-controls'); g.wait_for_timeout(150)
+    check('pause: Controls opens settings panel', g.is_visible('#settings-panel'))
+    g.click('#pause-resume'); g.wait_for_timeout(150)
+    check('pause: Resume hides pause modal', not g.is_visible('#pause-overlay'))
+    g.keyboard.press('Escape'); g.wait_for_timeout(150)
+    check('pause: Escape opens pause modal', g.is_visible('#pause-overlay'))
+    g.click('#pause-restart'); g.wait_for_timeout(200)
+    check('restart: hides pause modal and shows countdown', not g.is_visible('#pause-overlay') and g.is_visible('#countdown-overlay'))
+    g.keyboard.down('w'); g.wait_for_timeout(400)
+    check('countdown: gates launch input until GO', state(g)['speed'] == 0, state(g))
+    g.keyboard.up('w')
 
     # touchscreen laptop: touch exists, but the primary pointer is a mouse
     # Chromium emulation reports a coarse primary pointer whenever touch is on, so stub that one query

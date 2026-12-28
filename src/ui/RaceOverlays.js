@@ -1,0 +1,135 @@
+export function formatRaceTime(seconds) {
+  if (seconds == null || !Number.isFinite(seconds) || seconds < 0) return '--:--.---'
+  const totalMs = Math.round(seconds * 1000)
+  const mins = Math.floor(totalMs / 60000)
+  const secs = Math.floor((totalMs % 60000) / 1000)
+  const ms = totalMs % 1000
+  return `${mins}:${String(secs).padStart(2, '0')}.${String(ms).padStart(3, '0')}`
+}
+
+export function createRaceOverlays(root, { onPauseToggle, onResume, onRestart, onOpenControls }) {
+  root.innerHTML = `
+    <button id="pause-btn" type="button" aria-label="Pause race">Pause</button>
+    <div id="countdown-overlay" hidden aria-live="assertive"><span id="countdown-text"></span></div>
+    <div id="pause-overlay" class="race-modal" hidden role="dialog" aria-modal="true" aria-labelledby="pause-title">
+      <div class="race-card">
+        <div class="race-kicker">TIME TRIAL</div>
+        <h2 id="pause-title">PAUSED</h2>
+        <div class="race-actions">
+          <button id="pause-resume" class="btn-primary" type="button">Resume</button>
+          <button id="pause-restart" type="button">Restart</button>
+          <button id="pause-controls" type="button">Controls</button>
+        </div>
+      </div>
+    </div>
+    <div id="results-overlay" class="race-modal" hidden role="dialog" aria-modal="true" aria-labelledby="results-title">
+      <div class="race-card race-card-wide">
+        <div class="race-kicker">SESSION COMPLETE</div>
+        <h2 id="results-title">TIME TRIAL RESULTS</h2>
+        <div class="results-summary">
+          <div><span>Best Lap</span><b id="res-best">--:--.---</b></div>
+          <div><span>Total Time</span><b id="res-total">0:00.000</b></div>
+          <div><span>Valid Laps</span><b id="res-valid">0/3</b></div>
+        </div>
+        <table class="results-table">
+          <thead><tr><th>Lap</th><th>Time</th><th>Status</th></tr></thead>
+          <tbody id="res-laps"></tbody>
+        </table>
+        <div class="race-actions">
+          <button id="results-retry" class="btn-primary" type="button">Retry</button>
+        </div>
+      </div>
+    </div>`
+
+  const abort = new AbortController()
+  const { signal } = abort
+
+  const pauseBtn = root.querySelector('#pause-btn')
+  const countdownEl = root.querySelector('#countdown-overlay')
+  const countdownText = root.querySelector('#countdown-text')
+  const pauseEl = root.querySelector('#pause-overlay')
+  const resultsEl = root.querySelector('#results-overlay')
+  const resBest = root.querySelector('#res-best')
+  const resTotal = root.querySelector('#res-total')
+  const resValid = root.querySelector('#res-valid')
+  const resLaps = root.querySelector('#res-laps')
+
+  pauseBtn.addEventListener('click', (e) => {
+    e.stopPropagation()
+    onPauseToggle?.()
+  }, { signal })
+
+  root.querySelector('#pause-resume').addEventListener('click', (e) => {
+    e.stopPropagation()
+    onResume?.()
+  }, { signal })
+  root.querySelector('#pause-restart').addEventListener('click', (e) => {
+    e.stopPropagation()
+    onRestart?.()
+  }, { signal })
+  root.querySelector('#pause-controls').addEventListener('click', (e) => {
+    e.stopPropagation()
+    onOpenControls?.()
+  }, { signal })
+  root.querySelector('#results-retry').addEventListener('click', (e) => {
+    e.stopPropagation()
+    onRestart?.()
+  }, { signal })
+
+  for (const modal of [pauseEl, resultsEl]) {
+    modal.addEventListener('pointerdown', (e) => e.stopPropagation(), { signal })
+    modal.addEventListener('touchmove', (e) => e.preventDefault(), { signal, passive: false })
+  }
+
+  let lastPhase = ''
+  let lastCountdown = ''
+  let renderedResultsCount = -1
+
+  return {
+    update(raceState) {
+      const phase = raceState.phase
+      const cd = raceState.countdownDisplay || ''
+
+      if (lastCountdown !== cd) {
+        lastCountdown = cd
+        countdownText.textContent = cd
+        countdownText.classList.toggle('go', cd === 'GO')
+        countdownEl.hidden = !cd || phase === 'paused' || phase === 'finished'
+      }
+
+      if (lastPhase !== phase) {
+        lastPhase = phase
+        pauseEl.hidden = phase !== 'paused'
+        resultsEl.hidden = phase !== 'finished'
+        pauseBtn.hidden = phase === 'finished'
+        countdownEl.hidden = !cd || phase === 'paused' || phase === 'finished'
+
+        if (phase === 'finished' && renderedResultsCount !== raceState.completedLaps.length) {
+          renderedResultsCount = raceState.completedLaps.length
+          resBest.textContent = formatRaceTime(raceState.bestLapTime)
+          resTotal.textContent = formatRaceTime(raceState.totalTime)
+          resValid.textContent = `${raceState.validLaps}/${raceState.totalLaps}`
+          resLaps.innerHTML = ''
+          for (const entry of raceState.completedLaps) {
+            const tr = document.createElement('tr')
+            const tdLap = document.createElement('td')
+            tdLap.textContent = String(entry.lap)
+            const tdTime = document.createElement('td')
+            tdTime.textContent = formatRaceTime(entry.time)
+            const tdStatus = document.createElement('td')
+            tdStatus.textContent = entry.valid ? 'VALID' : 'INVALID'
+            tdStatus.className = entry.valid ? 'valid' : 'invalid'
+            tr.append(tdLap, tdTime, tdStatus)
+            resLaps.append(tr)
+          }
+        } else if (phase !== 'finished') {
+          renderedResultsCount = -1
+        }
+      }
+    },
+    destroy() {
+      abort.abort()
+      root.innerHTML = ''
+    },
+  }
+}

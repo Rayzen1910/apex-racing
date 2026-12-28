@@ -86,6 +86,11 @@ export function createSettingsPanel(root, { getSettings, onChange, onReset }) {
         activeEl.textContent = label
       }
     },
+    open() {
+      panel.hidden = false
+      btn.setAttribute('aria-expanded', 'true')
+      syncUI()
+    },
     destroy() {
       abort.abort()
       root.innerHTML = ''

@@ -4,15 +4,20 @@
 html,body{margin:0;height:100%;overflow:hidden;background:#101820;color:#fff;font:14px system-ui}
 html{overscroll-behavior:none}
 canvas{display:block;touch-action:none}
-#dash{position:fixed;left:12px;bottom:calc(12px + env(safe-area-inset-bottom));background:#101820d9;padding:10px 14px;border-radius:8px}
+#dash{position:fixed;left:12px;bottom:calc(12px + env(safe-area-inset-bottom));background:#0E1116e6;border:1px solid #ffffff1f;padding:10px 14px;border-radius:8px;font-variant-numeric:tabular-nums}
 #dash b{font-size:28px}#dash label{display:flex;justify-content:space-between;gap:8px}#dash meter,#dash input{width:110px}
-#debug,#help{position:fixed;left:12px;top:env(safe-area-inset-top);margin:8px 0;background:#101820b3;padding:6px 8px}
+#mode-row,#time-row{font-size:11px;letter-spacing:.04em;color:#d6dce5;margin:2px 0}
+#mode-row b{font-size:12px;color:#fff}
+#lapvalid.valid,.results-table .valid{color:#16C784;font-weight:700}
+#lapvalid.invalid,.results-table .invalid{color:#E1062C;font-weight:700}
+#debug,#help{position:fixed;left:12px;top:env(safe-area-inset-top);margin:8px 0;background:#0E1116cc;padding:6px 8px}
 #help{left:auto;right:12px}
 #dash input{width:90px}
 body.touch{overscroll-behavior:none;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none}
 body.mobile #help{display:none}
-body.touch:not(.mobile) #help{top:60px;right:8px;left:auto;max-width:45%}
-body.touch #dash{display:grid;grid-template-columns:repeat(3,auto);gap:0 12px;align-items:baseline;left:8px;right:auto;bottom:auto;top:calc(8px + env(safe-area-inset-top));max-width:calc(100% - 110px);font-size:12px;padding:6px 10px}
+body.touch:not(.mobile) #help{top:102px;right:8px;left:auto;max-width:45%}
+body.touch #dash{display:grid;grid-template-columns:repeat(3,auto);gap:0 12px;align-items:baseline;left:8px;right:auto;bottom:auto;top:calc(8px + env(safe-area-inset-top));max-width:calc(100% - 170px);font-size:12px;padding:6px 10px}
+body.touch #mode-row,body.touch #time-row{grid-column:1 / -1}
 body.touch #dash b{font-size:20px}body.touch #dash input{width:60px}
 #stick{opacity:.6;position:fixed;left:0;bottom:0;width:46%;height:55%;touch-action:none}
 #stick span{position:absolute;left:24px;bottom:calc(24px + env(safe-area-inset-bottom));pointer-events:none}
@@ -33,5 +38,26 @@ body.touch #dash b{font-size:20px}body.touch #dash input{width:60px}
 #settings-panel input[type=range]{width:92px}
 #set-reset{background:#E1062C;color:#fff;border:0;border-radius:5px;padding:6px;font:600 12px system-ui;cursor:pointer}
 body.touch #settings{top:calc(58px + env(safe-area-inset-top));right:8px;bottom:auto}
-</style></head><body><div id="hud"></div><div id="touch"></div><div id="settings"></div>
+#pause-btn{position:fixed;top:calc(46px + env(safe-area-inset-top));right:12px;z-index:25;background:#0E1116e6;color:#fff;border:1px solid #ffffff33;border-radius:6px;padding:6px 12px;font:600 12px system-ui;cursor:pointer;touch-action:manipulation}
+body.touch #pause-btn{top:calc(8px + env(safe-area-inset-top));right:calc(86px + env(safe-area-inset-right));height:44px;padding:0 12px;border-radius:8px}
+#countdown-overlay{position:fixed;inset:0;z-index:18;display:flex;align-items:center;justify-content:center;pointer-events:none}
+#countdown-overlay[hidden],.race-modal[hidden],#pause-btn[hidden]{display:none}
+#countdown-text{font:800 clamp(64px,16vw,132px)/1 system-ui;font-variant-numeric:tabular-nums;color:#fff;text-shadow:0 6px 24px #000c,0 0 2px #E1062C;background:#0E1116b8;padding:14px 32px;border-radius:12px;border:2px solid #E1062C}
+#countdown-text.go{color:#16C784;border-color:#16C784;text-shadow:0 6px 24px #000c,0 0 12px #16C78480}
+.race-modal{position:fixed;inset:0;z-index:30;display:flex;align-items:center;justify-content:center;background:#0E1116b8;padding:16px;touch-action:none;overscroll-behavior:none;font-variant-numeric:tabular-nums}
+.race-card{background:#0E1116f5;border:1px solid #ffffff2b;border-radius:12px;padding:20px 22px;min-width:250px;max-width:92vw;max-height:90vh;overflow:auto;box-shadow:0 16px 40px #000a;color:#fff;text-align:center}
+.race-card-wide{min-width:300px;width:min(420px,92vw)}
+.race-kicker{font-size:11px;letter-spacing:.14em;color:#E1062C;font-weight:700}
+.race-card h2{margin:6px 0 16px;font-size:24px;letter-spacing:.04em}
+.race-actions{display:flex;flex-direction:column;gap:8px;margin-top:14px}
+.race-actions button{background:#181D25;color:#fff;border:1px solid #ffffff2e;border-radius:7px;padding:10px 14px;font:600 14px system-ui;cursor:pointer;touch-action:manipulation}
+.race-actions button.btn-primary{background:#E1062C;border-color:#E1062C}
+.results-summary{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-bottom:12px}
+.results-summary div{background:#181D25;border:1px solid #ffffff1a;border-radius:8px;padding:8px 6px}
+.results-summary span{display:block;font-size:11px;color:#aeb7c4}
+.results-summary b{font-size:14px;color:#fff}
+.results-table{width:100%;border-collapse:collapse;font-size:13px;margin:8px 0}
+.results-table th,.results-table td{padding:6px 8px;border-bottom:1px solid #ffffff18;text-align:center}
+.results-table th{font-size:11px;text-transform:uppercase;color:#aeb7c4;letter-spacing:.06em}
+</style></head><body><div id="hud"></div><div id="touch"></div><div id="settings"></div><div id="overlays"></div>
 <script type="module" src="/src/main.js"></script></body></html>
