@@ -11,6 +11,8 @@ import {
   TEAM_GARAGE_BAYS,
   getAtmosphereDensity,
   getClusterFanColor,
+  SPECTATOR_SKIN_TONES,
+  getSpectatorHeadColor,
   computeStartLightsState,
   computeMarshalFlagState,
   formatLedScreenState,
@@ -196,6 +198,22 @@ test('team-clustered crowd colors group fans by seating block instead of confett
       `Block ${blockIdx} should have >=75% matching team color, got ${matchCount}/${samples}`
     )
   }
+})
+
+test('spectator head colors mix natural skin tones with occasional team caps', () => {
+  assert.ok(SPECTATOR_SKIN_TONES.length >= 4)
+  const teamColor = 0xe1062c
+  let skinCount = 0
+  let capCount = 0
+  const samples = 25
+  for (let i = 0; i < samples; i++) {
+    const color = getSpectatorHeadColor(teamColor, i / samples)
+    if (color === teamColor) capCount++
+    else if (SPECTATOR_SKIN_TONES.includes(color)) skinCount++
+    else assert.fail(`Unexpected head color: ${color.toString(16)}`)
+  }
+  assert.ok(skinCount >= samples * 0.65, `expected mostly skin tones, got ${skinCount}/${samples}`)
+  assert.ok(capCount >= 2, `expected occasional team caps, got ${capCount}/${samples}`)
 })
 
 test('LED timing screen state formats live race data and only changes key on second/lap/mode/leader change', () => {

@@ -164,6 +164,24 @@ export function getClusterFanColor(blockIndex, seed = 0) {
   return cluster.color
 }
 
+// Natural varied skin-tone palette for low-poly spectator heads.
+export const SPECTATOR_SKIN_TONES = Object.freeze([
+  0xf5d0b5, // light warm
+  0xe8bc9a, // fair peach
+  0xd49e7a, // medium olive
+  0xb97d56, // warm tan
+  0x8d5524, // medium brown
+  0x5c381f, // deep brown
+])
+
+// Deterministic head color: ~78% natural skin tone, ~22% team-colored cap/hood.
+export function getSpectatorHeadColor(teamColor, seed = 0) {
+  const s = ((seed % 1) + 1) % 1
+  if (s >= 0.78) return teamColor
+  const idx = Math.floor((s / 0.78) * SPECTATOR_SKIN_TONES.length) % SPECTATOR_SKIN_TONES.length
+  return SPECTATOR_SKIN_TONES[idx]
+}
+
 // Map raceSession.state to 5-light start gantry state.
 // Countdown illuminates 1..5 red lights sequentially; GO / running / paused / finished turns all 5 off.
 // Optional `out` object allows zero-allocation reuse in the render loop.

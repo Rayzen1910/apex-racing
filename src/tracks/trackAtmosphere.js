@@ -5,6 +5,7 @@ import {
   Mesh,
   BoxGeometry,
   CylinderGeometry,
+  SphereGeometry,
   PlaneGeometry,
   ConeGeometry,
   MeshLambertMaterial,
@@ -22,6 +23,7 @@ import {
   TEAM_GARAGE_BAYS,
   getAtmosphereDensity,
   getClusterFanColor,
+  getSpectatorHeadColor,
   computeStartLightsState,
   computeMarshalFlagState,
   formatLedScreenState,
@@ -264,6 +266,9 @@ export function createTrackAtmosphere(circuit, options = {}) {
   const spectatorPositions = []
   const spectatorClusterColors = []
   const spectatorNeutralColors = []
+  const spectatorHeadClusterColors = []
+  const spectatorHeadNeutralColors = []
+  const fanFlags = []
   const trussTransforms = []
 
   // Shared unit BoxGeometry scaled per grandstand element to minimize GPU buffers
@@ -322,15 +327,43 @@ export function createTrackAtmosphere(circuit, options = {}) {
 
           const wx = gs.x + localX * cosY + z * sinY
           const wz = gs.z - localX * sinY + z * cosY
+          const seatSeedBase = gsIdx * 1000 + blockIdxBase * 200 + t * 100 + s
+          const hYaw = deterministicHash(seatSeedBase + 17)
+          const hLeanX = deterministicHash(seatSeedBase + 31)
+          const hLeanZ = deterministicHash(seatSeedBase + 47)
+          const hHead = deterministicHash(seatSeedBase + 63)
+          const hFlag = deterministicHash(seatSeedBase + 79)
+          const teamColor = getClusterFanColor(clusterIdx, h)
+          const scaleY = 0.86 + h * 0.26
+          const yaw = gs.yaw + (hYaw - 0.5) * 0.52
+          const leanX = (hLeanX - 0.5) * 0.16
+          const leanZ = (hLeanZ - 0.5) * 0.12
+
           spectatorPositions.push({
             x: wx,
-            y: y + 0.38,
+            y: y + 0.32 * scaleY,
             z: wz,
-            yaw: gs.yaw,
-            scaleY: 0.85 + h * 0.32,
+            yaw,
+            leanX,
+            leanZ,
+            scaleY,
           })
-          spectatorClusterColors.push(getClusterFanColor(clusterIdx, h))
+          spectatorClusterColors.push(teamColor)
           spectatorNeutralColors.push(h > 0.5 ? 0x94a3b8 : 0x475569)
+          spectatorHeadClusterColors.push(getSpectatorHeadColor(teamColor, hHead))
+          spectatorHeadNeutralColors.push(getSpectatorHeadColor(0x64748b, hHead))
+
+          // Scatter a small instanced pool of thin vertical team flags (~5.5% of seats)
+          if (hFlag > 0.945) {
+            fanFlags.push({
+              x: wx + Math.sin(yaw + 0.4) * 0.26,
+              y: y + 0.95 * scaleY + 0.28,
+              z: wz + Math.cos(yaw + 0.4) * 0.26,
+              yaw: gs.yaw + (hYaw - 0.5) * 0.35,
+              leanZ: (hLeanZ - 0.5) * 0.24,
+              color: teamColor,
+            })
+          }
         }
       }
     }
@@ -421,35 +454,81 @@ export function createTrackAtmosphere(circuit, options = {}) {
   trusses.instanceMatrix.needsUpdate = true
   group.add(trusses)
 
-  // Instanced seated spectator blocks (single draw call across all grandstands!)
-  const specGeo = trackGeo(new BoxGeometry(0.62, 0.78, 0.55))
+  // Instanced low-poly humanoid spectators: torso/shoulders + head (+ team flags on medium+)
+  // 2 draw calls on low tier, 3 draw calls on medium/high/ultra.
+  const torsoGeo = trackGeo(new CylinderGeometry(0.28, 0.21, 0.64, 6))
+  const headGeo = trackGeo(new SphereGeometry(0.165, 7, 5))
+  const flagGeo = trackGeo(new BoxGeometry(0.30, 0.62, 0.025))
   const specMat = trackMat(new MeshLambertMaterial({ color: 0xffffff }))
-  const spectatorMesh = new InstancedMesh(specGeo, specMat, Math.max(1, spectatorPositions.length))
+  const headMat = trackMat(new MeshLambertMaterial({ color: 0xffffff }))
+  const flagMat = trackMat(new MeshLambertMaterial({ color: 0xffffff }))
+
+  const specCap = Math.max(1, spectatorPositions.length)
+  const spectatorTorsoMesh = new InstancedMesh(torsoGeo, specMat, specCap)
+  const spectatorHeadMesh = new InstancedMesh(headGeo, headMat, specCap)
+  const fanFlagMesh = new InstancedMesh(flagGeo, flagMat, Math.max(1, fanFlags.length))
+
   for (let i = 0; i < spectatorPositions.length; i++) {
     const sp = spectatorPositions[i]
+    // Torso/shoulders
     dummy.position.set(sp.x, sp.y, sp.z)
-    dummy.rotation.set(0, sp.yaw, 0)
-    dummy.scale.set(1, sp.scaleY, 1)
+    dummy.rotation.set(sp.leanX, sp.yaw, sp.leanZ)
+    dummy.scale.set(1, sp.scaleY, 0.78)
     dummy.updateMatrix()
-    spectatorMesh.setMatrixAt(i, dummy.matrix)
+    spectatorTorsoMesh.setMatrixAt(i, dummy.matrix)
     tmpColor.setHex(spectatorClusterColors[i])
-    spectatorMesh.setColorAt(i, tmpColor)
+    spectatorTorsoMesh.setColorAt(i, tmpColor)
+
+    // Head positioned above shoulders matching torso lean/height
+    const headDist = 0.44 * sp.scaleY
+    const hx = sp.x + Math.sin(sp.leanZ) * headDist
+    const hy = sp.y + Math.cos(sp.leanX) * Math.cos(sp.leanZ) * headDist
+    const hz = sp.z + Math.sin(sp.leanX) * headDist
+    dummy.position.set(hx, hy, hz)
+    dummy.rotation.set(sp.leanX * 0.5, sp.yaw, sp.leanZ * 0.5)
+    dummy.scale.set(1, 1.04, 1)
+    dummy.updateMatrix()
+    spectatorHeadMesh.setMatrixAt(i, dummy.matrix)
+    tmpColor.setHex(spectatorHeadClusterColors[i])
+    spectatorHeadMesh.setColorAt(i, tmpColor)
   }
-  spectatorMesh.count = spectatorPositions.length
-  spectatorMesh.instanceMatrix.needsUpdate = true
-  if (spectatorMesh.instanceColor) spectatorMesh.instanceColor.needsUpdate = true
-  group.add(spectatorMesh)
+  spectatorTorsoMesh.count = spectatorPositions.length
+  spectatorHeadMesh.count = spectatorPositions.length
+  spectatorTorsoMesh.instanceMatrix.needsUpdate = true
+  spectatorHeadMesh.instanceMatrix.needsUpdate = true
+  if (spectatorTorsoMesh.instanceColor) spectatorTorsoMesh.instanceColor.needsUpdate = true
+  if (spectatorHeadMesh.instanceColor) spectatorHeadMesh.instanceColor.needsUpdate = true
+
+  for (let i = 0; i < fanFlags.length; i++) {
+    const fl = fanFlags[i]
+    dummy.position.set(fl.x, fl.y, fl.z)
+    dummy.rotation.set(0, fl.yaw, fl.leanZ)
+    dummy.scale.set(1, 1, 1)
+    dummy.updateMatrix()
+    fanFlagMesh.setMatrixAt(i, dummy.matrix)
+    tmpColor.setHex(fl.color)
+    fanFlagMesh.setColorAt(i, tmpColor)
+  }
+  fanFlagMesh.count = fanFlags.length
+  fanFlagMesh.instanceMatrix.needsUpdate = true
+  if (fanFlagMesh.instanceColor) fanFlagMesh.instanceColor.needsUpdate = true
+
+  group.add(spectatorTorsoMesh, spectatorHeadMesh, fanFlagMesh)
 
   let lastClusterMode = true
   const applySpectatorPalette = (clustered) => {
     if (clustered === lastClusterMode) return
     lastClusterMode = clustered
-    const palette = clustered ? spectatorClusterColors : spectatorNeutralColors
+    const torsoPalette = clustered ? spectatorClusterColors : spectatorNeutralColors
+    const headPalette = clustered ? spectatorHeadClusterColors : spectatorHeadNeutralColors
     for (let i = 0; i < spectatorPositions.length; i++) {
-      tmpColor.setHex(palette[i])
-      spectatorMesh.setColorAt(i, tmpColor)
+      tmpColor.setHex(torsoPalette[i])
+      spectatorTorsoMesh.setColorAt(i, tmpColor)
+      tmpColor.setHex(headPalette[i])
+      spectatorHeadMesh.setColorAt(i, tmpColor)
     }
-    if (spectatorMesh.instanceColor) spectatorMesh.instanceColor.needsUpdate = true
+    if (spectatorTorsoMesh.instanceColor) spectatorTorsoMesh.instanceColor.needsUpdate = true
+    if (spectatorHeadMesh.instanceColor) spectatorHeadMesh.instanceColor.needsUpdate = true
   }
 
   // ---------------------------------------------------------------------------
@@ -1111,7 +1190,11 @@ export function createTrackAtmosphere(circuit, options = {}) {
   let canvasLedEnabled = true
   const applyQuality = (tier) => {
     const d = getAtmosphereDensity(tier)
-    spectatorMesh.count = Math.max(0, Math.round(spectatorPositions.length * d.spectatorScale))
+    const specCount = Math.max(0, Math.round(spectatorPositions.length * d.spectatorScale))
+    spectatorTorsoMesh.count = specCount
+    spectatorHeadMesh.count = specCount
+    fanFlagMesh.visible = d.clusteredCrowds
+    fanFlagMesh.count = d.clusteredCrowds ? fanFlags.length : 0
     applySpectatorPalette(d.clusteredCrowds)
 
     canvasLedEnabled = d.canvasLedScreens
