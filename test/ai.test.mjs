@@ -152,3 +152,66 @@ test('standingsTracker sorts live grid, mid-race laps, and finished cars correct
   assert.deepEqual(sortedFin.slice(0, 2).map((e) => e.id), ['player', 'ai-1'])
   assert.equal(tracker.playerPositionLabel, 'P1/4')
 })
+
+test('aiDriver lifts and scales braking smoothly when directly blocked ahead', () => {
+  const p = circuit.points[2]
+  const yaw = Math.atan2(p.tx, p.tz)
+
+  const clearDriver = createAiDriver(circuit, { preferredLineOffset: 0 })
+  const farBlockDriver = createAiDriver(circuit, { preferredLineOffset: 0 })
+  const closeBlockDriver = createAiDriver(circuit, { preferredLineOffset: 0 })
+
+  const rivalFar = [{ x: p.x + p.tx * 8.0, z: p.z + p.tz * 8.0 }]
+  const rivalClose = [{ x: p.x + p.tx * 3.0, z: p.z + p.tz * 3.0 }]
+
+  const clearOut = clearDriver.update({ x: p.x, z: p.z, yaw, speed: 30 }, [], 1 / 120)
+  const farOut = farBlockDriver.update({ x: p.x, z: p.z, yaw, speed: 30 }, rivalFar, 1 / 120)
+  const closeOut = closeBlockDriver.update({ x: p.x, z: p.z, yaw, speed: 30 }, rivalClose, 1 / 120)
+
+  assert.equal(clearOut.brake, 0)
+  assert.ok(farOut.brake > 0, `expected braking when rival 8m ahead, got ${farOut.brake}`)
+  assert.ok(closeOut.brake > farOut.brake, `closer rival should brake harder: ${closeOut.brake} vs ${farOut.brake}`)
+  assert.ok(closeOut.throttle < clearOut.throttle, 'should lift throttle when blocked ahead')
+  assert.equal(closeOut.throttle, 0, 'close forward block should cut throttle completely')
+})
+
+test('aiDriver avoids side-by-side rivals instead of steering into them', () => {
+  const p = circuit.points[2]
+  const yaw = Math.atan2(p.tx, p.tz)
+  // Rival right beside AI (ahead=0, right=+2.5m)
+  const rivalRight = [{ x: p.x + p.nx * 2.5, z: p.z + p.nz * 2.5 }]
+  // Rival left beside AI (ahead=-1.5m, left=-2.5m)
+  const rivalLeft = [{ x: p.x - p.tx * 1.5 - p.nx * 2.5, z: p.z - p.tz * 1.5 - p.nz * 2.5 }]
+
+  const dAvoidRight = createAiDriver(circuit, { preferredLineOffset: 0, launchHoldDuration: 0 })
+  const dAvoidLeft = createAiDriver(circuit, { preferredLineOffset: 0, launchHoldDuration: 0 })
+  let outRight, outLeft
+  for (let i = 0; i < 60; i++) {
+    outRight = dAvoidRight.update({ x: p.x, z: p.z, yaw, speed: 25 }, rivalRight, 1 / 60)
+    outLeft = dAvoidLeft.update({ x: p.x, z: p.z, yaw, speed: 25 }, rivalLeft, 1 / 60)
+  }
+  assert.ok(outRight.steer < -0.02, `expected left steer away from right-side rival, got ${outRight.steer}`)
+  assert.ok(outLeft.steer > 0.02, `expected right steer away from left-side rival, got ${outLeft.steer}`)
+})
+
+test('ai grid slots and preferred launch lines maintain safe clearance', () => {
+  const slots = buildGridSlots(circuit, DEFAULT_GRID_ROSTER)
+  const aiSlots = slots.filter((s) => !s.isPlayer)
+  assert.equal(aiSlots.length, 3)
+
+  // Distinct non-overlapping preferredLineOffset values (>= 3.0m apart).
+  for (let i = 0; i < aiSlots.length; i++) {
+    for (let j = i + 1; j < aiSlots.length; j++) {
+      const gap = Math.abs(aiSlots[i].aiConfig.preferredLineOffset - aiSlots[j].aiConfig.preferredLineOffset)
+      assert.ok(gap >= 3.0, `preferred lines too close for ${aiSlots[i].id} and ${aiSlots[j].id}: ${gap.toFixed(2)}m`)
+    }
+  }
+
+  // Row spacing of 9.0m ensures every pair of slots is well separated.
+  for (let i = 0; i < slots.length; i++) {
+    for (let j = i + 1; j < slots.length; j++) {
+      const dist = Math.hypot(slots[i].x - slots[j].x, slots[i].z - slots[j].z)
+      assert.ok(dist >= 9.0, `slots ${i} and ${j} closer than 9.0m: ${dist.toFixed(2)}m`)
+    }
+  }
+})

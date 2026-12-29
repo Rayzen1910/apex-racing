@@ -15,7 +15,7 @@ export const DEFAULT_GRID_ROSTER = Object.freeze([
     team: 'Valkyrie Motorsport',
     isPlayer: false,
     livery: Object.freeze({ primary: 0x00a8e8, accent: 0x0e1116, helmet: 0xf5b700 }),
-    aiConfig: Object.freeze({ pace: 0.88, preferredLineOffset: 0.6 }),
+    aiConfig: Object.freeze({ pace: 0.88, preferredLineOffset: 3.6 }),
   }),
   Object.freeze({
     id: 'ai-2',
@@ -23,7 +23,7 @@ export const DEFAULT_GRID_ROSTER = Object.freeze([
     team: 'Solaris GP',
     isPlayer: false,
     livery: Object.freeze({ primary: 0xf59e0b, accent: 0x181d25, helmet: 0xffffff }),
-    aiConfig: Object.freeze({ pace: 0.82, preferredLineOffset: -0.6 }),
+    aiConfig: Object.freeze({ pace: 0.82, preferredLineOffset: -3.6 }),
   }),
   Object.freeze({
     id: 'ai-3',
@@ -71,8 +71,8 @@ function sampleAtArcLength(circuit, sRaw) {
 // Slot 0 (player) stays at circuit.start (back=0, lateral=0) to preserve Phase 4 baseline.
 export function buildGridSlots(circuit, roster = DEFAULT_GRID_ROSTER) {
   const maxLat = Math.max(0, circuit.halfWidth - 3.0)
-  const lateralOffset = Math.min(3.4, maxLat)
-  const rowSpacing = 6.5
+  const lateralOffset = Math.min(3.8, maxLat)
+  const rowSpacing = 9.0
 
   return roster.map((entry, i) => {
     if (i === 0) {

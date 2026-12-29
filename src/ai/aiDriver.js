@@ -17,8 +17,13 @@ export const DEFAULT_AI_CONFIG = Object.freeze({
   steerGain: 2.35,           // proportional gain from heading error (rad) to [-1, 1]
   speedDeadband: 1.5,        // m/s
   avoidRange: 18,            // m ahead to begin gentle overtaking offset
-  avoidLatThreshold: 3.4,    // m lateral proximity to trigger offset
-  avoidOffset: 3.2,          // m target lateral shift
+  avoidLatThreshold: 4.4,    // m lateral proximity to trigger offset / block turn-in
+  avoidOffset: 3.0,          // m target lateral shift (clamped inside maxSafeOffset)
+  blockRange: 10.5,          // m ahead to begin throttle lift / smooth braking
+  blockLatThreshold: 2.8,    // m lateral window for direct forward blocking
+  offsetBlendRate: 1.8,      // gentle lateral lane blend rate (1/s)
+  steerSmoothRate: 12.0,     // mild steering smoothing rate (1/s)
+  launchHoldDuration: 2.5,   // s to hold staggered launch lanes after start/reset
   preferredLineOffset: 0,    // m subtle racing line preference
   stuckSpeedThreshold: 1.2,  // m/s
   stuckTimeout: 2.6,         // s before safe reset pulse
@@ -70,6 +75,8 @@ export function createAiDriver(circuit, overrides = {}) {
 
   let lastIdx = -1
   let currentOffset = clamp(cfg.preferredLineOffset, -maxSafeOffset, maxSafeOffset)
+  let smoothSteer = 0
+  let raceTime = 0
   let stuckTimer = 0
 
   function findNearestIndex(x, z) {
@@ -123,6 +130,8 @@ export function createAiDriver(circuit, overrides = {}) {
   function reset() {
     lastIdx = -1
     currentOffset = clamp(cfg.preferredLineOffset, -maxSafeOffset, maxSafeOffset)
+    smoothSteer = 0
+    raceTime = 0
     stuckTimer = 0
     out.steer = 0
     out.throttle = 0
@@ -138,6 +147,7 @@ export function createAiDriver(circuit, overrides = {}) {
     const yaw = pose.yaw
     const speed = Number.isFinite(pose.speed) ? pose.speed : 0
     const absSpeed = Math.abs(speed)
+    raceTime += dt
 
     // Safe stuck recovery: emit reset pulse once if stalled past timeout.
     if (absSpeed < cfg.stuckSpeedThreshold) {
@@ -172,30 +182,55 @@ export function createAiDriver(circuit, overrides = {}) {
     const rightX = -fwdZ
     const rightZ = fwdX
 
-    // Gentle lateral overtaking/avoidance offset.
+    // Gentle lateral overtaking/avoidance offset and forward-blocking brake check.
+    const maxAvoid = Math.min(cfg.avoidOffset, maxSafeOffset)
+    const inLaunchHold = raceTime < cfg.launchHoldDuration
     let desiredOffset = cfg.preferredLineOffset
+    let blockBrake = 0
+    let blockThrottleCap = 1
     if (rivals && rivals.length > 0) {
       let nearestAhead = cfg.avoidRange
       let avoidDir = 0
+      let sideBySideBlock = 0
       for (let i = 0; i < rivals.length; i++) {
         const r = rivals[i]
         const rx = r.x - x
         const rz = r.z - z
         const ahead = rx * fwdX + rz * fwdZ
-        if (ahead > 1.5 && ahead < nearestAhead) {
-          const lat = rx * rightX + rz * rightZ
-          if (Math.abs(lat) < cfg.avoidLatThreshold) {
+        const lat = rx * rightX + rz * rightZ
+        const absLat = Math.abs(lat)
+
+        if (ahead > -3.5 && ahead < cfg.avoidRange && absLat < cfg.avoidLatThreshold) {
+          if (ahead <= 1.5) {
+            // Side-by-side rival: record occupied side so AI never steers into it.
+            sideBySideBlock = lat >= 0 ? 1 : -1
+          } else if (ahead < nearestAhead && (!inLaunchHold || ahead <= 12.0)) {
             nearestAhead = ahead
             avoidDir = lat >= 0 ? -1 : 1
           }
         }
+
+        // Smooth forward-blocking throttle lift / braking when directly ahead.
+        if (ahead > 0.5 && ahead < cfg.blockRange && absLat < cfg.blockLatThreshold) {
+          const t = clamp((cfg.blockRange - ahead) / (cfg.blockRange - 0.5), 0, 1)
+          const b = t * t * 0.85 + t * 0.15
+          if (b > blockBrake) blockBrake = b
+          const cap = clamp(1 - t * 1.25, 0, 0.8)
+          if (cap < blockThrottleCap) blockThrottleCap = cap
+        }
       }
-      if (avoidDir !== 0) {
-        desiredOffset = avoidDir * cfg.avoidOffset
+
+      if (avoidDir !== 0 && avoidDir !== sideBySideBlock) {
+        desiredOffset = avoidDir * maxAvoid
+      } else if (sideBySideBlock !== 0) {
+        // Hold clear of alongside rival; never pinch sideways toward it.
+        const push = -sideBySideBlock * maxAvoid
+        if (sideBySideBlock > 0 && desiredOffset > push) desiredOffset = inLaunchHold ? Math.min(desiredOffset, currentOffset) : push
+        else if (sideBySideBlock < 0 && desiredOffset < push) desiredOffset = inLaunchHold ? Math.max(desiredOffset, currentOffset) : push
       }
     }
     desiredOffset = clamp(desiredOffset, -maxSafeOffset, maxSafeOffset)
-    const blend = Math.min(1, dt * 3.0)
+    const blend = Math.min(1, dt * cfg.offsetBlendRate)
     currentOffset += (desiredOffset - currentOffset) * blend
 
     // Aim at look-ahead spline point with lateral offset.
@@ -206,7 +241,9 @@ export function createAiDriver(circuit, overrides = {}) {
     const fwdDot = dx * fwdX + dz * fwdZ
     const rightDot = dx * rightX + dz * rightZ
     const headingError = Math.atan2(rightDot, fwdDot)
-    out.steer = clamp(headingError * cfg.steerGain, -1, 1)
+    const rawSteer = clamp(headingError * cfg.steerGain, -1, 1)
+    smoothSteer += (rawSteer - smoothSteer) * Math.min(1, dt * cfg.steerSmoothRate)
+    out.steer = clamp(smoothSteer, -1, 1)
 
     // Choose lowest target speed across near-ahead braking window.
     const brakeWindow = Math.max(2, Math.round(clamp(speed * 0.45, 6, 22) / segLen))
@@ -232,6 +269,15 @@ export function createAiDriver(circuit, overrides = {}) {
     // Lift slightly when steering hard at speed to stabilize corner entry.
     if (Math.abs(out.steer) > 0.75 && speed > 18) {
       out.throttle *= 0.65
+    }
+
+    // Apply forward-blocking lift / smooth brake when a rival is directly ahead.
+    if (blockBrake > 0) {
+      out.throttle = Math.min(out.throttle, blockThrottleCap)
+      if (speed > 2) {
+        out.brake = Math.max(out.brake, blockBrake)
+        if (blockBrake > 0.35) out.throttle = 0
+      }
     }
 
     out.handbrake = 0
