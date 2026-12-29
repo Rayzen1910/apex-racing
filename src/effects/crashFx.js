@@ -360,11 +360,35 @@ export function createCrashFx(scene, { qualityTier = 'medium' } = {}) {
     [0.35, 'rgba(255,215,120,0.9)'],
     [1.0, 'rgba(255,95,10,0.0)'],
   ])
-  const smokeTex = makeRadialTexture(64, [
-    [0.0, 'rgba(245,245,245,0.88)'],
-    [0.45, 'rgba(200,200,205,0.45)'],
-    [1.0, 'rgba(120,120,125,0.0)'],
-  ])
+  // Layered fBM-style volumetric smoke puff with subtle warm sun-lit upper rim tint.
+  const smokeTex = (() => {
+    if (typeof document === 'undefined') return null
+    const size = 96
+    const canvas = document.createElement('canvas')
+    canvas.width = size
+    canvas.height = size
+    const ctx = canvas.getContext('2d')
+    if (!ctx) return null
+    const puffs = [
+      [48, 48, 34, 0.42, 232, 230, 226],
+      [36, 36, 26, 0.34, 255, 248, 234],
+      [60, 42, 24, 0.28, 238, 236, 232],
+      [44, 62, 25, 0.30, 178, 180, 186],
+      [60, 60, 22, 0.22, 162, 166, 174],
+    ]
+    for (let i = 0; i < puffs.length; i++) {
+      const [px, py, rad, alpha, r, g, b] = puffs[i]
+      const grad = ctx.createRadialGradient(px, py, 2, px, py, rad)
+      grad.addColorStop(0.0, `rgba(${r},${g},${b},${alpha})`)
+      grad.addColorStop(0.55, `rgba(${r},${g},${b},${alpha * 0.48})`)
+      grad.addColorStop(1.0, `rgba(${r},${g},${b},0.0)`)
+      ctx.fillStyle = grad
+      ctx.fillRect(0, 0, size, size)
+    }
+    const tex = new CanvasTexture(canvas)
+    tex.needsUpdate = true
+    return tex
+  })()
   const flameTex = makeRadialTexture(64, [
     [0.0, 'rgba(255,252,225,1.0)'],
     [0.32, 'rgba(255,180,60,0.9)'],

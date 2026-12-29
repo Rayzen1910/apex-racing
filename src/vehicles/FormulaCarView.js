@@ -979,6 +979,40 @@ function buildSharedAssets(wheelRadius) {
     compoundTextures,
     rimCoverTex: tex(createRimCoverTexture()),
     contactShadowTex: tex(createContactShadowTexture()),
+    flakeNormalTex: tex((() => {
+      if (typeof document === 'undefined') return null
+      const size = 128
+      const canvas = document.createElement('canvas')
+      canvas.width = size
+      canvas.height = size
+      const ctx = canvas.getContext('2d')
+      if (!ctx) return null
+      const img = ctx.createImageData(size, size)
+      const data = img.data
+      let seed = 773129
+      const rand = () => {
+        seed = (seed * 1664525 + 1013904223) >>> 0
+        return seed / 4294967296
+      }
+      for (let i = 0; i < size * size; i++) {
+        const i4 = i * 4
+        const sparkle = rand() > 0.72
+        const nx = sparkle ? (rand() - 0.5) * 0.42 : (rand() - 0.5) * 0.08
+        const ny = sparkle ? (rand() - 0.5) * 0.42 : (rand() - 0.5) * 0.08
+        const nz = Math.sqrt(Math.max(0.01, 1 - nx * nx - ny * ny))
+        data[i4] = Math.max(0, Math.min(255, ((nx * 0.5 + 0.5) * 255) | 0))
+        data[i4 + 1] = Math.max(0, Math.min(255, ((ny * 0.5 + 0.5) * 255) | 0))
+        data[i4 + 2] = Math.max(0, Math.min(255, ((nz * 0.5 + 0.5) * 255) | 0))
+        data[i4 + 3] = 255
+      }
+      ctx.putImageData(img, 0, 0)
+      const t = new CanvasTexture(canvas)
+      t.wrapS = t.wrapT = RepeatWrapping
+      t.repeat.set(6, 6)
+      t.colorSpace = NoColorSpace
+      t.needsUpdate = true
+      return t
+    })()),
   }
 }
 
@@ -995,12 +1029,15 @@ export function createCarView(scene, cfg, livery = {}, options = {}) {
   const ccRough = () => (activePreset.clearcoatRoughness ?? 0.08)
   const envBase = () => (activePreset.envMap ? (activePreset.envMapIntensity ?? 1.0) : 0.0)
 
+  const useFlake = () => Boolean(activePreset.flakeClearcoat && shared.flakeNormalTex)
   const paintMat = (color, metalness = 0.44, roughness = 0.26) => trackMat(new MeshPhysicalMaterial({
     color,
     metalness,
     roughness,
     clearcoat: ccStrength(),
     clearcoatRoughness: ccRough(),
+    clearcoatNormalMap: useFlake() ? shared.flakeNormalTex : null,
+    clearcoatNormalScale: new Vector2(0.18, 0.18),
     envMapIntensity: envBase() * 1.15,
   }))
 
@@ -1537,12 +1574,18 @@ export function createCarView(scene, cfg, livery = {}, options = {}) {
       const cc = ccStrength()
       const ccr = ccRough()
       const env = envBase()
+      const wantFlake = useFlake() ? shared.flakeNormalTex : null
       for (let i = 0; i < clearcoatMats.length; i++) {
         const m = clearcoatMats[i]
-        const changed = (m.clearcoat > 0) !== (cc > 0)
+        const ccChanged = (m.clearcoat > 0) !== (cc > 0)
+        let flakeChanged = false
+        if (m === primaryMat || m === accentMat || m === helmetMat) {
+          flakeChanged = Boolean(m.clearcoatNormalMap) !== Boolean(wantFlake)
+          m.clearcoatNormalMap = wantFlake
+        }
         m.clearcoat = cc
         m.clearcoatRoughness = ccr
-        if (changed) m.needsUpdate = true
+        if (ccChanged || flakeChanged) m.needsUpdate = true
       }
       for (let i = 0; i < envMats.length; i++) {
         const entry = envMats[i]

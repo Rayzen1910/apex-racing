@@ -40,6 +40,15 @@ export const TEXTURE_PRESETS = Object.freeze({
     roughnessMax: 0.78,
     bumpScale: 0.025,
   }),
+  concrete: Object.freeze({
+    size: 256,
+    repeatX: 2,
+    repeatY: 1,
+    baseColor: Object.freeze([176, 182, 190]),
+    roughnessMin: 0.76,
+    roughnessMax: 0.94,
+    bumpScale: 0.032,
+  }),
 })
 
 export function resolveAnisotropy(tier, maxAnisotropy = 1) {
@@ -89,21 +98,26 @@ function buildSurfaceMaps(surfaceKey, anisotropy, canvasFactory) {
   const albedoCanvas = makeCanvas(size, canvasFactory)
   const bumpCanvas = makeCanvas(size, canvasFactory)
   const roughCanvas = makeCanvas(size, canvasFactory)
+  const normalCanvas = makeCanvas(size, canvasFactory)
   if (!albedoCanvas || !bumpCanvas || !roughCanvas) return null
 
   const aCtx = albedoCanvas.getContext('2d')
   const bCtx = bumpCanvas.getContext('2d')
   const rCtx = roughCanvas.getContext('2d')
+  const nCtx = normalCanvas ? normalCanvas.getContext('2d') : null
   if (!aCtx || !bCtx || !rCtx) return null
 
   const aImg = aCtx.createImageData(size, size)
   const bImg = bCtx.createImageData(size, size)
   const rImg = rCtx.createImageData(size, size)
+  const nImg = nCtx ? nCtx.createImageData(size, size) : null
   const aData = aImg.data
   const bData = bImg.data
   const rData = rImg.data
+  const nData = nImg ? nImg.data : null
+  const heightField = nData ? new Float32Array(size * size) : null
 
-  const seed = surfaceKey === 'asphalt' ? 101 : surfaceKey === 'gravel' ? 202 : surfaceKey === 'grass' ? 303 : 404
+  const seed = surfaceKey === 'asphalt' ? 101 : surfaceKey === 'gravel' ? 202 : surfaceKey === 'grass' ? 303 : surfaceKey === 'concrete' ? 505 : 404
   const rng = createRng(seed)
   const [baseR, baseG, baseB] = cfg.baseColor
   const rMin = cfg.roughnessMin
@@ -123,25 +137,28 @@ function buildSurfaceMaps(surfaceKey, anisotropy, canvasFactory) {
       let roughNorm = 0.5 + n * 0.45
 
       if (surfaceKey === 'asphalt') {
-        // Subtle aggregate grain + racing-line center rubber darkening & twin tire grooves (Medium+)
+        // High-frequency micro-aggregate + subtle wear/oil streaks + twin tire grooves
         const centerRubber = Math.exp(-Math.pow((u - 0.5) * 4.2, 2))
         const groove = Math.exp(-Math.pow((u - 0.32) * 7.5, 2)) + Math.exp(-Math.pow((u - 0.68) * 7.5, 2))
-        const speckle = rng() > 0.94 ? 14 : rng() < 0.04 ? -12 : 0
-        const delta = n * 18 + speckle - groove * 11 - centerRubber * 8
+        const oilStreak = Math.exp(-Math.pow((u - 0.5) * 14.0, 2)) * (0.5 + 0.5 * Math.sin(v * Math.PI * 6.0))
+        const fbm = Math.sin(u * Math.PI * 14 + v * Math.PI * 6) * 0.08 + Math.cos(u * Math.PI * 26 - v * Math.PI * 18) * 0.05
+        const speckle = rng() > 0.93 ? 16 : rng() < 0.05 ? -13 : 0
+        const delta = n * 20 + speckle + fbm * 22 - groove * 12 - centerRubber * 8 - oilStreak * 6
         dr = delta
         dg = delta
-        db = delta + 1
-        height = 0.5 + n * 0.65 + (speckle > 0 ? 0.12 : 0)
-        roughNorm = 0.66 + n * 0.4 - groove * 0.3 - centerRubber * 0.18
+        db = delta + 1.5
+        height = 0.5 + n * 0.62 + fbm + (speckle > 0 ? 0.14 : speckle < 0 ? -0.1 : 0)
+        roughNorm = 0.66 + n * 0.38 - groove * 0.32 - centerRubber * 0.18 - oilStreak * 0.24
       } else if (surfaceKey === 'gravel') {
-        // Tileable pebble-like contrast for runoff traps
+        // Tileable multi-scale pebble contrast for runoff traps
         const pebble = (Math.sin(u * Math.PI * 16) * Math.cos(v * Math.PI * 16)) * 0.12
-        const grit = n * 38 + (rng() > 0.92 ? 18 : rng() < 0.08 ? -16 : 0)
-        dr = grit + pebble * 22
-        dg = grit * 0.95 + pebble * 18
-        db = grit * 0.8 + pebble * 12
-        height = 0.5 + n * 0.8 + pebble
-        roughNorm = 0.7 + n * 0.35
+        const fine = (Math.sin(u * Math.PI * 36 + 1.1) * Math.sin(v * Math.PI * 36 + 0.7)) * 0.07
+        const grit = n * 40 + (rng() > 0.92 ? 20 : rng() < 0.08 ? -18 : 0)
+        dr = grit + (pebble + fine) * 24
+        dg = grit * 0.95 + (pebble + fine) * 20
+        db = grit * 0.8 + (pebble + fine) * 14
+        height = 0.5 + n * 0.78 + pebble + fine
+        roughNorm = 0.72 + n * 0.34
       } else if (surfaceKey === 'grass') {
         // Subtle motorsport infield mowing bands + organic noise
         const band = stripeWave > 0 ? 7 : -7
@@ -151,15 +168,26 @@ function buildSurfaceMaps(surfaceKey, anisotropy, canvasFactory) {
         db = band * 0.6 + n * 12
         height = 0.5 + n * 0.55 + wave * 0.02
         roughNorm = 0.72 + n * 0.35
+      } else if (surfaceKey === 'concrete') {
+        // Weathered barrier concrete with subtle form-tie seams & water streaks
+        const seam = Math.abs(((u * 4) % 1) - 0.5) > 0.485 ? -18 : 0
+        const streak = Math.sin(u * Math.PI * 12) * 0.5 + 0.5
+        const wear = streak * (1 - v) * 14
+        const grit = n * 18 + seam - wear
+        dr = grit
+        dg = grit * 0.99
+        db = grit * 0.96
+        height = 0.5 + n * 0.48 + (seam < 0 ? -0.18 : 0)
+        roughNorm = 0.68 + n * 0.3 + (seam < 0 ? 0.14 : 0)
       } else {
         // Kerb concrete grain + light paint wear/tire scuff weathering (Medium+)
         const edgeWear = Math.exp(-Math.pow(u * 4.5, 2)) + Math.exp(-Math.pow((1 - u) * 5.0, 2))
         const scuff = Math.sin(v * Math.PI * 10 + u * 6.0) > 0.55 ? -18 : 0
-        const grit = n * 16 - edgeWear * 22 + scuff * 0.55
+        const grit = n * 18 - edgeWear * 22 + scuff * 0.55
         dr = grit
         dg = grit
         db = grit
-        height = 0.5 + n * 0.42 - edgeWear * 0.12
+        height = 0.5 + n * 0.46 - edgeWear * 0.12
         roughNorm = 0.58 + n * 0.35 + edgeWear * 0.2
       }
 
@@ -168,7 +196,9 @@ function buildSurfaceMaps(surfaceKey, anisotropy, canvasFactory) {
       aData[idx + 2] = clampByte(baseB + db)
       aData[idx + 3] = 255
 
-      const hByte = clampByte(height * 255)
+      const hClamped = height < 0 ? 0 : height > 1 ? 1 : height
+      if (heightField) heightField[y * size + x] = hClamped
+      const hByte = clampByte(hClamped * 255)
       bData[idx] = hByte
       bData[idx + 1] = hByte
       bData[idx + 2] = hByte
@@ -183,6 +213,31 @@ function buildSurfaceMaps(surfaceKey, anisotropy, canvasFactory) {
     }
   }
 
+  // Derive tileable tangent-space normal map from heightField using central differences.
+  if (nData && heightField) {
+    const strength = surfaceKey === 'gravel' ? 2.6 : surfaceKey === 'asphalt' ? 2.0 : 1.7
+    for (let y = 0; y < size; y++) {
+      const ym = (y - 1 + size) % size
+      const yp = (y + 1) % size
+      for (let x = 0; x < size; x++) {
+        const xm = (x - 1 + size) % size
+        const xp = (x + 1) % size
+        const dx = (heightField[y * size + xp] - heightField[y * size + xm]) * strength
+        const dy = (heightField[yp * size + x] - heightField[ym * size + x]) * strength
+        const nx = -dx
+        const ny = -dy
+        const nz = 1.0
+        const invLen = 1 / Math.hypot(nx, ny, nz)
+        const idx = (y * size + x) * 4
+        nData[idx] = clampByte((nx * invLen * 0.5 + 0.5) * 255)
+        nData[idx + 1] = clampByte((ny * invLen * 0.5 + 0.5) * 255)
+        nData[idx + 2] = clampByte((nz * invLen * 0.5 + 0.5) * 255)
+        nData[idx + 3] = 255
+      }
+    }
+    nCtx.putImageData(nImg, 0, 0)
+  }
+
   aCtx.putImageData(aImg, 0, 0)
   bCtx.putImageData(bImg, 0, 0)
   rCtx.putImageData(rImg, 0, 0)
@@ -192,6 +247,7 @@ function buildSurfaceMaps(surfaceKey, anisotropy, canvasFactory) {
     map: wrapTexture(albedoCanvas, { ...common, isColor: true }),
     bumpMap: wrapTexture(bumpCanvas, { ...common, isColor: false }),
     roughnessMap: wrapTexture(roughCanvas, { ...common, isColor: false }),
+    normalMap: normalCanvas ? wrapTexture(normalCanvas, { ...common, isColor: false }) : null,
     bumpScale: cfg.bumpScale,
   }
 }
@@ -224,6 +280,10 @@ export function createProceduralTextureSet({ qualityTier = 'medium', maxAnisotro
       if (entry.roughnessMap.anisotropy !== anisotropy) {
         entry.roughnessMap.anisotropy = anisotropy
         entry.roughnessMap.needsUpdate = true
+      }
+      if (entry.normalMap && entry.normalMap.anisotropy !== anisotropy) {
+        entry.normalMap.anisotropy = anisotropy
+        entry.normalMap.needsUpdate = true
       }
     }
   }
@@ -260,6 +320,7 @@ export function createProceduralTextureSet({ qualityTier = 'medium', maxAnisotro
         entry.map?.dispose?.()
         entry.bumpMap?.dispose?.()
         entry.roughnessMap?.dispose?.()
+        entry.normalMap?.dispose?.()
       }
       cache.clear()
     },

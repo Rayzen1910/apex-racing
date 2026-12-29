@@ -12,9 +12,11 @@ import {
   MeshLambertMaterial,
   MeshStandardMaterial,
   MeshBasicMaterial,
+  ShaderMaterial,
   InstancedMesh,
   Object3D,
   Color,
+  Vector3,
 } from 'three'
 import { getQualityPreset } from '../effects/qualityTiers.js'
 import { createTrackAtmosphere } from './trackAtmosphere.js'
@@ -70,6 +72,7 @@ function buildRibbon(points, innerOffset, outerOffset, y, colorFn = null, uvScal
 function applySurfaceMaps(material, maps, fallbackColor, { roughness = 0.85, useColorMap = true } = {}) {
   const nextMap = maps && useColorMap ? maps.map : null
   const nextBump = maps ? maps.bumpMap : null
+  const nextNormal = maps ? (maps.normalMap ?? null) : null
   const nextRoughMap = maps ? maps.roughnessMap : null
   const nextBumpScale = maps ? maps.bumpScale : 0
   const nextRough = maps ? 1.0 : roughness
@@ -78,6 +81,7 @@ function applySurfaceMaps(material, maps, fallbackColor, { roughness = 0.85, use
   const needsRecompile = (
     Boolean(material.map) !== Boolean(nextMap) ||
     Boolean(material.bumpMap) !== Boolean(nextBump) ||
+    Boolean(material.normalMap) !== Boolean(nextNormal) ||
     Boolean(material.roughnessMap) !== Boolean(nextRoughMap)
   )
 
@@ -85,6 +89,7 @@ function applySurfaceMaps(material, maps, fallbackColor, { roughness = 0.85, use
   material.map = nextMap
   material.bumpMap = nextBump
   material.bumpScale = nextBumpScale
+  material.normalMap = nextNormal
   material.roughnessMap = nextRoughMap
   material.roughness = nextRough
   if (needsRecompile) material.needsUpdate = true
@@ -122,9 +127,33 @@ export function createCircuitView(circuit, options = {}) {
     group.add(runoff)
   }
 
-  // 3. Asphalt track surface
+  // 3. Asphalt track surface with optional Ultra-only 3-step parallax height offset feel.
+  const parallaxUniforms = {
+    uParallaxScale: { value: initialPreset.parallaxMapping ? 0.012 : 0.0 },
+  }
   const asphaltGeo = trackGeo(buildRibbon(points, -halfWidth, halfWidth, 0.015, null, 0.09))
   const asphaltMat = trackMat(new MeshStandardMaterial({ color: 0x2b3038, metalness: 0.04, roughness: 0.84 }))
+  asphaltMat.onBeforeCompile = (shader) => {
+    shader.uniforms.uParallaxScale = parallaxUniforms.uParallaxScale
+    shader.fragmentShader = 'uniform float uParallaxScale;\n' + shader.fragmentShader
+    shader.fragmentShader = shader.fragmentShader.replace(
+      '#include <map_fragment>',
+      `#ifdef USE_MAP
+        vec2 pUv = vMapUv;
+        #ifdef USE_BUMPMAP
+          if (uParallaxScale > 0.0001) {
+            vec2 viewOff = normalize(vViewPosition).xy * uParallaxScale;
+            float h0 = texture2D(bumpMap, pUv).r;
+            pUv -= viewOff * (1.0 - h0) * 0.45;
+            float h1 = texture2D(bumpMap, pUv).r;
+            pUv -= viewOff * (1.0 - h1) * 0.35;
+          }
+        #endif
+        vec4 sampledDiffuseColor = texture2D(map, pUv);
+        diffuseColor *= sampledDiffuseColor;
+      #endif`
+    )
+  }
   const asphalt = new Mesh(asphaltGeo, asphaltMat)
   asphalt.receiveShadow = true
   group.add(asphalt)
@@ -147,6 +176,67 @@ export function createCircuitView(circuit, options = {}) {
     uWindTime: { value: 0 },
     uWindStrength: { value: initialPreset.windSway ? 0.28 : 0.0 },
   }
+  const leafUniforms = {
+    uTranslucency: { value: initialPreset.leafTranslucency ? (initialPreset.id === 'ultra' ? 0.48 : 0.34) : 0.0 },
+    uSunDir: { value: new Vector3(30, 60, -20).normalize() },
+  }
+  const waterUniforms = {
+    uRippleTime: { value: 0 },
+    uSunDir: leafUniforms.uSunDir,
+  }
+
+  // Decorative trackside water ponds (Ultra only, well outside barriers — zero physics effect).
+  const waterGroup = new Group()
+  const waterGeo = trackGeo(new PlaneGeometry(28, 18, 1, 1))
+  const waterMat = trackMat(new ShaderMaterial({
+    transparent: true,
+    depthWrite: false,
+    uniforms: waterUniforms,
+    vertexShader: /* glsl */ `
+      varying vec2 vUv;
+      varying vec3 vWorldPos;
+      void main() {
+        vUv = uv;
+        vec4 wp = modelMatrix * vec4(position, 1.0);
+        vWorldPos = wp.xyz;
+        gl_Position = projectionMatrix * viewMatrix * wp;
+      }
+    `,
+    fragmentShader: /* glsl */ `
+      uniform float uRippleTime;
+      uniform vec3 uSunDir;
+      varying vec2 vUv;
+      varying vec3 vWorldPos;
+      void main() {
+        vec2 c = vUv - 0.5;
+        float dist = length(c * vec2(1.0, 0.85));
+        float edge = 1.0 - smoothstep(0.32, 0.49, dist);
+        if (edge <= 0.01) discard;
+        float r1 = sin(dist * 38.0 - uRippleTime * 2.8);
+        float r2 = sin((c.x * 16.0 + c.y * 10.0) + uRippleTime * 1.9);
+        vec3 n = normalize(vec3(r1 * 0.06 + r2 * 0.04, 1.0, r1 * 0.05 - r2 * 0.04));
+        vec3 v = normalize(cameraPosition - vWorldPos);
+        float fresnel = pow(1.0 - max(0.0, dot(n, v)), 3.0);
+        vec3 h = normalize(uSunDir + v);
+        float spec = pow(max(0.0, dot(n, h)), 48.0);
+        vec3 deep = vec3(0.07, 0.16, 0.24);
+        vec3 sky = vec3(0.58, 0.74, 0.88);
+        vec3 col = mix(deep, sky, clamp(fresnel * 0.85 + 0.18, 0.0, 1.0)) + vec3(1.0, 0.96, 0.88) * spec * 0.85;
+        gl_FragColor = vec4(col, edge * 0.82);
+      }
+    `,
+  }))
+  const pondIndices = [Math.floor(points.length * 0.28), Math.floor(points.length * 0.72)]
+  for (let i = 0; i < pondIndices.length; i++) {
+    const p = points[pondIndices[i] % points.length]
+    const side = i % 2 === 0 ? 1 : -1
+    const pond = new Mesh(waterGeo, waterMat)
+    pond.rotation.x = -Math.PI / 2
+    pond.position.set(p.x + p.nx * (barrierOffset + 24) * side, 0.04, p.z + p.nz * (barrierOffset + 24) * side)
+    waterGroup.add(pond)
+  }
+  waterGroup.visible = Boolean(initialPreset.waterRipples)
+  group.add(waterGroup)
 
   const applyQuality = (tier, textureSet = initialTextures) => {
     const preset = getQualityPreset(tier)
@@ -157,6 +247,9 @@ export function createCircuitView(circuit, options = {}) {
     applySurfaceMaps(asphaltMat, useWeathering ? textureSet.get('asphalt') : null, 0x2b3038, { roughness: 0.84 })
     applySurfaceMaps(kerbMat, useWeathering ? textureSet.get('kerb') : null, 0xffffff, { roughness: 0.68, useColorMap: false })
     windUniforms.uWindStrength.value = preset.windSway ? 0.28 : 0.0
+    parallaxUniforms.uParallaxScale.value = preset.parallaxMapping ? 0.012 : 0.0
+    leafUniforms.uTranslucency.value = preset.leafTranslucency ? (preset.id === 'ultra' ? 0.48 : 0.34) : 0.0
+    waterGroup.visible = Boolean(preset.waterRipples)
     atmosphere.applyQuality(preset.id)
   }
 
@@ -225,11 +318,13 @@ export function createCircuitView(circuit, options = {}) {
   const trunkMat = trackMat(new MeshLambertMaterial({ color: 0x5c4033 }))
   const crownGeo = trackGeo(new ConeGeometry(3.2, 7.5, 6))
   const crownMat = trackMat(new MeshLambertMaterial({ color: 0x2d5a27 }))
-  // Lightweight vertex-shader wind sway gated by windUniforms.uWindStrength (Ultra only)
+  // Lightweight vertex-shader wind sway (Ultra) + backlight leaf translucency (High/Ultra).
   crownMat.onBeforeCompile = (shader) => {
     shader.uniforms.uWindTime = windUniforms.uWindTime
     shader.uniforms.uWindStrength = windUniforms.uWindStrength
-    shader.vertexShader = 'uniform float uWindTime;\nuniform float uWindStrength;\n' + shader.vertexShader
+    shader.uniforms.uTranslucency = leafUniforms.uTranslucency
+    shader.uniforms.uSunDir = leafUniforms.uSunDir
+    shader.vertexShader = 'uniform float uWindTime;\nuniform float uWindStrength;\nvarying vec3 vCrownViewDir;\n' + shader.vertexShader
     shader.vertexShader = shader.vertexShader.replace(
       '#include <begin_vertex>',
       `#include <begin_vertex>
@@ -242,6 +337,24 @@ export function createCircuitView(circuit, options = {}) {
         transformed.x += sin(phase) * uWindStrength * h * h;
         transformed.z += cos(phase * 0.83) * uWindStrength * 0.6 * h * h;
       }`
+    )
+    shader.vertexShader = shader.vertexShader.replace(
+      '#include <worldpos_vertex>',
+      `#include <worldpos_vertex>
+      vec4 cwPos = modelMatrix * vec4(transformed, 1.0);
+      #ifdef USE_INSTANCING
+        cwPos = modelMatrix * instanceMatrix * vec4(transformed, 1.0);
+      #endif
+      vCrownViewDir = normalize(cameraPosition - cwPos.xyz);`
+    )
+    shader.fragmentShader = 'uniform float uTranslucency;\nuniform vec3 uSunDir;\nvarying vec3 vCrownViewDir;\n' + shader.fragmentShader
+    shader.fragmentShader = shader.fragmentShader.replace(
+      '#include <dithering_fragment>',
+      `if (uTranslucency > 0.001) {
+        float back = pow(max(0.0, dot(-uSunDir, normalize(vCrownViewDir))), 2.2);
+        gl_FragColor.rgb += vec3(0.28, 0.42, 0.08) * back * uTranslucency;
+      }
+      #include <dithering_fragment>`
     )
   }
   const treeCoords = []
@@ -280,6 +393,9 @@ export function createCircuitView(circuit, options = {}) {
     updateWind(timeSec) {
       if (windUniforms.uWindStrength.value > 0.001) {
         windUniforms.uWindTime.value = timeSec
+      }
+      if (waterGroup.visible) {
+        waterUniforms.uRippleTime.value = timeSec
       }
     },
     updateCrowd: (dt) => atmosphere.updateCrowd(dt),

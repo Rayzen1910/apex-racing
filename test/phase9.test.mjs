@@ -103,17 +103,18 @@ test('createProceduralTextureSet caches maps, updates anisotropy, gates low tier
   const asphalt2 = set.get('asphalt')
   assert.equal(asphalt1, asphalt2)
   assert.equal(set.cachedCount, 1)
-  assert.equal(mock.getCreated(), 3)
+  assert.equal(mock.getCreated(), 4)
   assert.equal(asphalt1.map.wrapS, RepeatWrapping)
   assert.equal(asphalt1.map.wrapT, RepeatWrapping)
   assert.equal(asphalt1.map.colorSpace, SRGBColorSpace)
   assert.equal(asphalt1.bumpMap.colorSpace, NoColorSpace)
   assert.equal(asphalt1.roughnessMap.colorSpace, NoColorSpace)
+  assert.equal(asphalt1.normalMap.colorSpace, NoColorSpace)
   assert.equal(asphalt1.map.anisotropy, 4)
 
   // Track dispose calls on cached textures
   let disposedCount = 0
-  for (const tex of [asphalt1.map, asphalt1.bumpMap, asphalt1.roughnessMap]) {
+  for (const tex of [asphalt1.map, asphalt1.bumpMap, asphalt1.roughnessMap, asphalt1.normalMap]) {
     const orig = tex.dispose.bind(tex)
     tex.dispose = () => { disposedCount++; orig() }
   }
@@ -122,7 +123,8 @@ test('createProceduralTextureSet caches maps, updates anisotropy, gates low tier
   set.setQuality('medium', 8)
   assert.equal(set.anisotropy, 2)
   assert.equal(asphalt1.map.anisotropy, 2)
-  assert.equal(mock.getCreated(), 3)
+  assert.equal(asphalt1.normalMap.anisotropy, 2)
+  assert.equal(mock.getCreated(), 4)
 
   // Low tier disables active maps
   set.setQuality('low', 8)
@@ -132,7 +134,7 @@ test('createProceduralTextureSet caches maps, updates anisotropy, gates low tier
 
   // Clean dispose clears cache and disposes all maps
   set.dispose()
-  assert.equal(disposedCount, 3)
+  assert.equal(disposedCount, 4)
   assert.equal(set.cachedCount, 0)
   assert.equal(set.active, false)
 })

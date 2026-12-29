@@ -123,19 +123,28 @@ export function createParticlePool(capacity = 0) {
 
 function createSoftDotTexture() {
   if (typeof document === 'undefined') return null
-  const size = 32
+  const size = 64
   const canvas = document.createElement('canvas')
   canvas.width = size
   canvas.height = size
   const ctx = canvas.getContext('2d')
   if (!ctx) return null
-  const half = size / 2
-  const grad = ctx.createRadialGradient(half, half, 0, half, half, half)
-  grad.addColorStop(0, 'rgba(255,255,255,0.95)')
-  grad.addColorStop(0.5, 'rgba(255,255,255,0.45)')
-  grad.addColorStop(1, 'rgba(255,255,255,0.0)')
-  ctx.fillStyle = grad
-  ctx.fillRect(0, 0, size, size)
+  // Layered billow puff with gentle warm sun-lit upper highlight
+  const puffs = [
+    [32, 32, 24, 0.50, 242, 242, 240],
+    [24, 24, 17, 0.36, 255, 249, 236],
+    [41, 29, 16, 0.28, 226, 228, 232],
+    [33, 42, 17, 0.26, 185, 188, 194],
+  ]
+  for (let i = 0; i < puffs.length; i++) {
+    const [px, py, rad, alpha, r, g, b] = puffs[i]
+    const grad = ctx.createRadialGradient(px, py, 1, px, py, rad)
+    grad.addColorStop(0, `rgba(${r},${g},${b},${alpha})`)
+    grad.addColorStop(0.55, `rgba(${r},${g},${b},${alpha * 0.45})`)
+    grad.addColorStop(1, `rgba(${r},${g},${b},0.0)`)
+    ctx.fillStyle = grad
+    ctx.fillRect(0, 0, size, size)
+  }
   const tex = new CanvasTexture(canvas)
   tex.needsUpdate = true
   return tex

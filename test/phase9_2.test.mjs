@@ -10,6 +10,8 @@ import {
 } from '../src/rendering/ChaseCamera.js'
 import { computeBrakeLightState } from '../src/vehicles/FormulaCarView.js'
 import { createSkidmarkPool } from '../src/effects/skidmarks.js'
+import { computeMotionBlurStrength } from '../src/effects/createComposer.js'
+import { TEXTURE_PRESETS } from '../src/rendering/proceduralTextures.js'
 
 test('phase 9.2 tier feature flags are strictly gated across low, medium, high, and ultra', () => {
   const { low, medium, high, ultra } = QUALITY_PRESETS
@@ -118,4 +120,43 @@ test('skidmark pool reuses fixed quad slots and clears cleanly', () => {
   assert.equal(pool.activeCount, 0)
   assert.equal(pool.cursor, 0)
   assert.ok(pool.positions[1] < -100)
+})
+
+test('ultra graphics flags, concrete preset, and speed motion blur gating', () => {
+  const { low, medium, high, ultra } = QUALITY_PRESETS
+
+  assert.equal(low.flakeClearcoat, false)
+  assert.equal(medium.flakeClearcoat, false)
+  assert.equal(high.flakeClearcoat, true)
+  assert.equal(ultra.flakeClearcoat, true)
+
+  assert.equal(low.leafTranslucency, false)
+  assert.equal(medium.leafTranslucency, false)
+  assert.equal(high.leafTranslucency, true)
+  assert.equal(ultra.leafTranslucency, true)
+
+  for (const preset of [low, medium, high]) {
+    assert.equal(preset.dynamicReflections, false)
+    assert.equal(preset.parallaxMapping, false)
+    assert.equal(preset.waterRipples, false)
+    assert.equal(preset.heatHaze, false)
+    assert.equal(preset.godRays, false)
+    assert.equal(preset.motionBlur, false)
+    assert.equal(preset.cascadedShadows, false)
+  }
+  assert.equal(ultra.dynamicReflections, true)
+  assert.equal(ultra.parallaxMapping, true)
+  assert.equal(ultra.waterRipples, true)
+  assert.equal(ultra.heatHaze, true)
+  assert.equal(ultra.godRays, true)
+  assert.equal(ultra.motionBlur, true)
+  assert.equal(ultra.cascadedShadows, true)
+
+  assert.ok(TEXTURE_PRESETS.concrete && TEXTURE_PRESETS.asphalt && TEXTURE_PRESETS.kerb && TEXTURE_PRESETS.gravel)
+  assert.equal(computeMotionBlurStrength(250, false), 0)
+  assert.equal(computeMotionBlurStrength(140, true), 0)
+  assert.equal(computeMotionBlurStrength(180, true), 0)
+  const midBlur = computeMotionBlurStrength(250, true)
+  const topBlur = computeMotionBlurStrength(350, true)
+  assert.ok(midBlur > 0 && topBlur > midBlur && topBlur <= 0.05)
 })

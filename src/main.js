@@ -1,5 +1,5 @@
 import { Vec3 } from 'cannon-es'
-import { Scene, Color, Fog, PerspectiveCamera, HemisphereLight, DirectionalLight } from 'three'
+import { Scene, Color, Fog, PerspectiveCamera, HemisphereLight, DirectionalLight, CubeCamera, WebGLCubeRenderTarget, PMREMGenerator, LinearMipmapLinearFilter, Vector3 } from 'three'
 import { startLoop } from './core/Loop.js'
 import { createRuntimeStatus, RUNTIME_STATES } from './core/runtimeStatus.js'
 import { createRenderer } from './rendering/createRenderer.js'
@@ -192,6 +192,39 @@ const ensureEnvMap = () => {
   if (!envMap) envMap = createProceduralEnvMap(renderer)
   return envMap.texture
 }
+let cubeTarget = null
+let cubeCamera = null
+let cubePmrem = null
+let dynamicEnvRT = null
+let dynamicReflTimer = 0
+let dynamicReflReady = false
+const sunDirNorm = new Vector3(30, 60, -20).normalize()
+const camFwdScratch = new Vector3()
+const sunProjScratch = new Vector3()
+const updateDynamicReflection = (force = false) => {
+  const preset = getQualityPreset(controlSettings.qualityTier)
+  if (!preset.dynamicReflections || contextLost) return
+  if (!cubeTarget) {
+    cubeTarget = new WebGLCubeRenderTarget(128, {
+      generateMipmaps: true,
+      minFilter: LinearMipmapLinearFilter,
+    })
+    cubeCamera = new CubeCamera(0.6, 1600, cubeTarget)
+    cubePmrem = new PMREMGenerator(renderer)
+  }
+  if (!force && dynamicReflReady && dynamicReflTimer < 1.5) return
+  dynamicReflTimer = 0
+  dynamicReflReady = true
+  const prevVis = view.chassis.visible
+  view.setVisible(false)
+  cubeCamera.position.set(car.body.position.x, car.body.position.y + 0.9, car.body.position.z)
+  cubeCamera.update(renderer, scene)
+  view.setVisible(prevVis)
+  const nextRT = cubePmrem.fromCubemap(cubeTarget.texture)
+  scene.environment = nextRT.texture
+  dynamicEnvRT?.dispose?.()
+  dynamicEnvRT = nextRT
+}
 scene.environment = initialPreset.envMap ? ensureEnvMap() : null
 setBootStage('Building procedural textures...')
 const maxAnisotropy = renderer.capabilities?.getMaxAnisotropy?.() ?? 1
@@ -209,8 +242,20 @@ sun.shadow.bias = -0.0004
 sun.shadow.normalBias = 0.03
 sun.shadow.radius = 2
 sun.shadow.camera.updateProjectionMatrix()
+const sunFar = new DirectionalLight(0xffffff, 0.35)
+sunFar.position.set(60, 120, -40)
+sunFar.shadow.camera.near = 10
+sunFar.shadow.camera.far = 360
+sunFar.shadow.camera.left = -125
+sunFar.shadow.camera.right = 125
+sunFar.shadow.camera.top = 125
+sunFar.shadow.camera.bottom = -125
+sunFar.shadow.bias = -0.0006
+sunFar.shadow.normalBias = 0.04
+sunFar.shadow.camera.updateProjectionMatrix()
+sunFar.castShadow = false
 const hemiLight = new HemisphereLight(0xdceeff, 0x445544, initialPreset.hemiIntensity ?? 1.35)
-scene.add(hemiLight, sun, sun.target)
+scene.add(hemiLight, sun, sun.target, sunFar, sunFar.target)
 
 setBootStage('Creating circuit & physics...')
 const world = createWorld()
@@ -222,6 +267,11 @@ const syncSunShadowTarget = (px, pz) => {
   sun.target.position.set(px, 0, pz)
   sun.position.set(px + 60, 120, pz - 40)
   sun.target.updateMatrixWorld()
+  if (sunFar.castShadow) {
+    sunFar.target.position.set(px, 0, pz)
+    sunFar.position.set(px + 60, 120, pz - 40)
+    sunFar.target.updateMatrixWorld()
+  }
 }
 const circuitPhysics = createCircuitPhysics(world, circuit)
 const circuitView = createCircuitView(circuit, { textureSet, qualityTier: controlSettings.qualityTier })
@@ -535,7 +585,11 @@ const applyQualitySettings = (tier) => {
   scene.fog.color.setHex(preset.fogColor)
   scene.fog.near = preset.fogNear
   scene.fog.far = preset.fogFar
-  scene.environment = preset.envMap ? ensureEnvMap() : null
+  scene.environment = preset.envMap ? (preset.dynamicReflections && dynamicEnvRT ? dynamicEnvRT.texture : ensureEnvMap()) : null
+  if (preset.dynamicReflections) {
+    dynamicReflReady = false
+    dynamicReflTimer = 10
+  }
   sunGlare.setVisible(preset.sunGlare)
   textureSet.setQuality(preset.id, maxAnisotropy)
   circuitView.applyQuality(preset.id, textureSet)
@@ -547,11 +601,26 @@ const applyQualitySettings = (tier) => {
   sun.intensity = preset.sunIntensity ?? 1.65
   hemiLight.intensity = preset.hemiIntensity ?? 1.35
   sun.castShadow = preset.shadows
+  const nearRange = preset.cascadedShadows ? 34 : 65
+  if (sun.shadow.camera.right !== nearRange) {
+    sun.shadow.camera.left = -nearRange
+    sun.shadow.camera.right = nearRange
+    sun.shadow.camera.top = nearRange
+    sun.shadow.camera.bottom = -nearRange
+    sun.shadow.camera.updateProjectionMatrix()
+  }
   if (preset.shadows && sun.shadow.mapSize.x !== preset.shadowMapSize) {
     sun.shadow.mapSize.set(preset.shadowMapSize, preset.shadowMapSize)
     sun.shadow.map?.dispose?.()
     sun.shadow.map = null
     sun.shadow.needsUpdate = true
+  }
+  sunFar.castShadow = Boolean(preset.shadows && preset.cascadedShadows)
+  if (sunFar.castShadow && sunFar.shadow.mapSize.x !== 1024) {
+    sunFar.shadow.mapSize.set(1024, 1024)
+    sunFar.shadow.map?.dispose?.()
+    sunFar.shadow.map = null
+    sunFar.shadow.needsUpdate = true
   }
 }
 applyQualitySettings(controlSettings.qualityTier)
@@ -915,6 +984,9 @@ const dispose = () => {
   skidmarks.dispose()
   crashFx.dispose()
   textureSet.dispose()
+  dynamicEnvRT?.dispose()
+  cubeTarget?.dispose()
+  cubePmrem?.dispose()
   envMap?.dispose()
   sunGlare.dispose()
   skyDome.dispose()
@@ -1394,6 +1466,23 @@ startLoop(renderer, (dt) => {
   }
   renderer.info.reset()
   if (!firstFrameRendered) setBootStage('Rendering first frame...')
+  if (controlSettings.qualityTier === 'ultra') {
+    dynamicReflTimer += dt
+    if (!dynamicReflReady) updateDynamicReflection(true)
+    else if (inMenu && dynamicReflTimer >= 2.2) updateDynamicReflection(false)
+    else if (!inMenu && dynamicReflTimer >= 1.5) updateDynamicReflection(false)
+
+    camera.getWorldDirection(camFwdScratch)
+    const sunAlign = Math.max(0, camFwdScratch.dot(sunDirNorm))
+    sunProjScratch.copy(camera.position).addScaledVector(sunDirNorm, 400).project(camera)
+    composer.setFrameParams({
+      timeSec: windElapsed,
+      kmh: inMenu ? 0 : car.state.kmh,
+      sunAlign,
+      sunUvX: sunProjScratch.x * 0.5 + 0.5,
+      sunUvY: sunProjScratch.y * 0.5 + 0.5,
+    })
+  }
   try {
     composer.render(dt)
   } catch (err) {
