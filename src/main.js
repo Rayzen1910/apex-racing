@@ -1,6 +1,7 @@
 import { Vec3 } from 'cannon-es'
 import { Scene, Color, Fog, PerspectiveCamera, HemisphereLight, DirectionalLight } from 'three'
 import { startLoop } from './core/Loop.js'
+import { createRuntimeStatus, RUNTIME_STATES } from './core/runtimeStatus.js'
 import { createRenderer } from './rendering/createRenderer.js'
 import { createChaseCamera } from './rendering/ChaseCamera.js'
 import { createWorld, FIXED_STEP } from './physics/createWorld.js'
@@ -38,10 +39,58 @@ import { createSettingsPanel } from './ui/SettingsPanel.js'
 import { createTouchMode } from './controls/touchMode.js'
 import { createTouchControls } from './ui/TouchControls.js'
 
+const loadingOverlay = document.getElementById('loading-overlay')
+const runtimeOverlay = document.getElementById('runtime-overlay')
+const runtimeTitle = document.getElementById('runtime-title')
+const runtimeMessage = document.getElementById('runtime-message')
+const runtimeReloadBtn = document.getElementById('runtime-reload')
+runtimeReloadBtn?.addEventListener('click', () => location.reload())
+
+const runtimeStatus = createRuntimeStatus({
+  onChange(status) {
+    if (loadingOverlay) loadingOverlay.hidden = status.state !== RUNTIME_STATES.LOADING
+    if (runtimeOverlay) {
+      const show = status.state === RUNTIME_STATES.ERROR || status.state === RUNTIME_STATES.CONTEXT_LOST
+      runtimeOverlay.hidden = !show
+      if (show) {
+        if (runtimeTitle) runtimeTitle.textContent = status.title
+        if (runtimeMessage) runtimeMessage.textContent = status.message
+      }
+    }
+  },
+})
+
+const onWindowError = (event) => {
+  runtimeStatus.markError(event?.error || event?.message)
+}
+const onUnhandledRejection = (event) => {
+  event?.preventDefault?.()
+  runtimeStatus.markError(event?.reason)
+}
+addEventListener('error', onWindowError)
+addEventListener('unhandledrejection', onUnhandledRejection)
+
+function boot() {
 let controlSettings = loadControlSettings()
 const getSettings = () => controlSettings
+let contextLost = false
+let firstFrameRendered = false
+let release = () => {}
 
-const renderer = createRenderer({ qualityTier: controlSettings.qualityTier })
+const renderer = createRenderer({
+  qualityTier: controlSettings.qualityTier,
+  onContextLost() {
+    contextLost = true
+    release()
+    runtimeStatus.markContextLost()
+  },
+  onContextRestored() {
+    contextLost = false
+    applyQualitySettings(controlSettings.qualityTier)
+    composer.setSize(innerWidth, innerHeight)
+    runtimeStatus.markContextRestored()
+  },
+})
 renderer.info.autoReset = false
 const scene = new Scene()
 scene.background = new Color(0x8fb8d8)
@@ -192,7 +241,7 @@ const settingsPanel = createSettingsPanel(document.getElementById('settings'), {
 })
 let touchControls = null, debugWanted = true
 // never leave a pedal or the stick stuck when focus, pause, finish, or layout changes
-const release = () => { controls.clear(); touchControls?.release(); engineAudio.silence() }
+release = () => { controls.clear(); touchControls?.release(); engineAudio.silence() }
 
 const setAiActive = (active) => {
   if (aiActive === active) return
@@ -315,7 +364,13 @@ const touchMode = createTouchMode({
 document.body.classList.toggle('mobile', touchMode.mobile)
 for (const type of ['blur', 'pagehide', 'orientationchange']) addEventListener(type, release)
 document.addEventListener('visibilitychange', () => document.hidden && release())
-addEventListener('beforeunload', () => { engineAudio.dispose(); composer.dispose() })
+addEventListener('beforeunload', () => {
+  removeEventListener('error', onWindowError)
+  removeEventListener('unhandledrejection', onUnhandledRejection)
+  renderer.disposeContextListeners?.()
+  engineAudio.dispose()
+  composer.dispose()
+})
 addEventListener('keydown', (e) => {
   if (e.repeat || e.ctrlKey || e.metaKey) return
   if (e.code === 'Escape' || e.code === 'KeyP') {
@@ -412,6 +467,7 @@ addEventListener('resize', () => {
 
 let frameMs = 16.7, debugAge = 1
 startLoop(renderer, (dt) => {
+  if (contextLost || runtimeStatus.getState().state === RUNTIME_STATES.ERROR) return
   input = controls.read()
   const phase = raceSession.state.phase
   if (!inMenu && phase === RACE_PHASES.RUNNING && input.reset) {
@@ -480,4 +536,15 @@ startLoop(renderer, (dt) => {
   }
   renderer.info.reset()
   composer.render(dt)
+  if (!firstFrameRendered) {
+    firstFrameRendered = true
+    runtimeStatus.markReady()
+  }
 })
+}
+
+try {
+  boot()
+} catch (err) {
+  runtimeStatus.markError(err)
+}
