@@ -132,13 +132,20 @@ export function createCircuitView(circuit, options = {}) {
     group.add(new Mesh(geo, kerbMat))
   }
 
+  const windUniforms = {
+    uWindTime: { value: 0 },
+    uWindStrength: { value: initialPreset.windSway ? 0.28 : 0.0 },
+  }
+
   const applyQuality = (tier, textureSet = initialTextures) => {
     const preset = getQualityPreset(tier)
     const useMaps = Boolean(preset.proceduralTextures && textureSet && textureSet.active)
+    const useWeathering = Boolean(useMaps && preset.trackWeathering)
     applySurfaceMaps(grassMat, useMaps ? textureSet.get('grass') : null, 0x3a5f3c, { roughness: 0.92 })
     applySurfaceMaps(runoffMat, useMaps ? textureSet.get('gravel') : null, 0xb8a98a, { roughness: 0.95 })
-    applySurfaceMaps(asphaltMat, useMaps ? textureSet.get('asphalt') : null, 0x2b3038, { roughness: 0.84 })
-    applySurfaceMaps(kerbMat, useMaps ? textureSet.get('kerb') : null, 0xffffff, { roughness: 0.68, useColorMap: false })
+    applySurfaceMaps(asphaltMat, useWeathering ? textureSet.get('asphalt') : null, 0x2b3038, { roughness: 0.84 })
+    applySurfaceMaps(kerbMat, useWeathering ? textureSet.get('kerb') : null, 0xffffff, { roughness: 0.68, useColorMap: false })
+    windUniforms.uWindStrength.value = preset.windSway ? 0.28 : 0.0
     atmosphere.applyQuality(preset.id)
   }
 
@@ -204,6 +211,25 @@ export function createCircuitView(circuit, options = {}) {
   const trunkMat = trackMat(new MeshLambertMaterial({ color: 0x5c4033 }))
   const crownGeo = trackGeo(new ConeGeometry(3.2, 7.5, 6))
   const crownMat = trackMat(new MeshLambertMaterial({ color: 0x2d5a27 }))
+  // Lightweight vertex-shader wind sway gated by windUniforms.uWindStrength (Ultra only)
+  crownMat.onBeforeCompile = (shader) => {
+    shader.uniforms.uWindTime = windUniforms.uWindTime
+    shader.uniforms.uWindStrength = windUniforms.uWindStrength
+    shader.vertexShader = 'uniform float uWindTime;\nuniform float uWindStrength;\n' + shader.vertexShader
+    shader.vertexShader = shader.vertexShader.replace(
+      '#include <begin_vertex>',
+      `#include <begin_vertex>
+      if (uWindStrength > 0.001) {
+        float h = clamp((position.y + 3.75) / 7.5, 0.0, 1.0);
+        float phase = uWindTime * 1.65;
+        #ifdef USE_INSTANCING
+          phase += instanceMatrix[3].x * 0.07 + instanceMatrix[3].z * 0.05;
+        #endif
+        transformed.x += sin(phase) * uWindStrength * h * h;
+        transformed.z += cos(phase * 0.83) * uWindStrength * 0.6 * h * h;
+      }`
+    )
+  }
   const treeCoords = []
   for (let i = 0; i < points.length; i += 4) {
     const p = points[i]
@@ -233,6 +259,11 @@ export function createCircuitView(circuit, options = {}) {
   return {
     group,
     applyQuality,
+    updateWind(timeSec) {
+      if (windUniforms.uWindStrength.value > 0.001) {
+        windUniforms.uWindTime.value = timeSec
+      }
+    },
     updateStartLights: (raceState) => atmosphere.updateStartLights(raceState),
     dispose() {
       atmosphere.dispose()

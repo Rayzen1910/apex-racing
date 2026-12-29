@@ -45,3 +45,23 @@ The following were **not** executed and cannot be claimed from headless SwiftSha
 - `low` tier keeps flat colors, no clearcoat, no envMap, no particles, and no postprocessing composer to preserve headroom on constrained GPUs.
 - `circuitView` uses `MeshStandardMaterial` across tiers (without texture maps or `envMap` on `low`), trading a slightly heavier base shader for zero-rebuild runtime tier switching.
 - Headless Chromium (`SwiftShader`) takes ~5m40s to run `test/browser.py` because software rasterization renders all 6 open contexts sequentially.
+
+## Phase 9.1 - Ultra Tier
+- **Quality tier (`src/effects/qualityTiers.js`)**: added `ultra` to `QUALITY_TIERS` (`['low', 'medium', 'high', 'ultra']`) and `QUALITY_PRESETS.ultra` with `pixelRatioCap: 2.0`, `shadows: true`, `shadowMapSize: 2048`, `anisotropy: 16` (clamped by device max anisotropy), `maxParticles: 240`, `clearcoat: true`, `envMap: true`, `bloom: true`, `colorGrading: true`, `toneMappingExposure: 1.15`, `fogNear: 190`, `fogFar: 860`. Defaults remain unchanged (`low` on mobile/touch, `medium` on desktop).
+- **Settings & UI (`src/controls/settings.js`, `src/ui/SettingsPanel.js`)**: `qualityTier` normalization automatically accepts/persists `ultra` and `resetControlSettings()` restores the platform default; added `<option value="ultra">Ultra</option>` to `#set-quality`.
+- **Live tier wiring (`src/effects/createComposer.js`, `src/rendering/createRenderer.js`, `src/main.js`)**: added lazy `ultraPass` (`BloomEffect` + `BrightnessContrastEffect` + `HueSaturationEffect`, allocated only when `ultra` is selected and toggled in-place via `enabled`), set `shadowMap.needsUpdate = true` when shadows toggle on, and increased `trackParticles` pool cap to `QUALITY_PRESETS.ultra.maxParticles` (`240`) with zero rebuilds or leaks. No SSAO, DOF, god rays, volumetric smoke, heat haze, or planar reflections.
+- **Tests**: updated `test/phase7.test.mjs` and extended `test/phase9.test.mjs` to cover `ultra` preset fields, anisotropy clamping, settings persistence, and reset defaults.
+
+## Phase 9.2 - Visual Polish Pass
+- **Tier feature flags (`src/effects/qualityTiers.js`)**: added explicit flags `contactShadow`, `brakeLight` (all tiers), `trackWeathering` (`medium+`), `speedFovWarp`, `brakeGlow`, `skidmarks` (`high+`), and `cameraRoll`, `windSway`, `sunGlare` (`ultra` only).
+- **Low+ car polish (`src/vehicles/FormulaCarView.js`)**: added cheap fake contact shadow blob quad (`transparent`, `depthWrite: false`, hidden when real shadows are enabled) and reactive emissive rear brake light (`brake > 0.1`), plus `computeBrakeLightState()` helper.
+- **Medium+ track weathering (`src/rendering/proceduralTextures.js`, `src/tracks/circuitView.js`)**: added subtle racing-line center rubber darkening on asphalt and light curb paint wear/scuffing without altering collision geometry.
+- **High+ dynamic realism (`src/rendering/ChaseCamera.js`, `src/vehicles/FormulaCarView.js`, `src/effects/skidmarks.js`)**: added clamped speed-reactive FOV warp (`computeSpeedFov`, `60`–`74`), emissive orange-red brake disc glow during hard braking, and fixed-size zero-allocation skidmark quad pool (`createSkidmarkPool` / `createSkidmarks`, cleared on restart/menu/mode switch).
+- **Ultra only (`src/rendering/ChaseCamera.js`, `src/tracks/circuitView.js`, `src/rendering/skyEnvironment.js`)**: added smoothed corner camera roll (`computeCameraRoll`, capped at `±0.055 rad`), lightweight vertex-shader wind sway on instanced tree crowns (`onBeforeCompile`, gated by `uWindStrength`), and additive sun glare sprite (`createSunGlareSprite`, no god rays shader).
+- **Tests (`test/phase9_2.test.mjs`)**: added 4 unit tests covering tier feature flags, FOV warp and camera roll clamping, brake light/glow mapping, and skidmark pool ring-buffer reuse/clearing.
+
+### Phase 9.1 / 9.2 Verification Results
+- **Automated unit tests (`npm test`)**: **65/65 PASS** (0 failures, ~1.3s).
+- **Production build (`npm run build`)**: **PASS** (`dist/` built cleanly in 856 ms after lazy `ultraPass` fix, 48 modules transformed).
+- **Headless browser tests (`.venv\Scripts\python.exe -u test/browser.py`)**: **83/84 PASS** (same single known SwiftShader warning `[['WebGL: CONTEXT_LOST_WEBGL: loseContext: context lost']]` when 6 contexts stay open simultaneously under software WebGL; 0 functional failures).
+- **Real-device manual tests**: **NOT RUN** (do not claim physical Android/desktop Ultra FPS without hardware testing).

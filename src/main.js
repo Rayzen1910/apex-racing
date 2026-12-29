@@ -5,12 +5,13 @@ import { createRuntimeStatus, RUNTIME_STATES } from './core/runtimeStatus.js'
 import { createRenderer } from './rendering/createRenderer.js'
 import { createChaseCamera } from './rendering/ChaseCamera.js'
 import { createProceduralTextureSet } from './rendering/proceduralTextures.js'
-import { createSkyDome, createProceduralEnvMap } from './rendering/skyEnvironment.js'
+import { createSkyDome, createProceduralEnvMap, createSunGlareSprite } from './rendering/skyEnvironment.js'
 import { createWorld, FIXED_STEP } from './physics/createWorld.js'
 import { createStepper } from './physics/createStepper.js'
 import { createComposer } from './effects/createComposer.js'
 import { getQualityPreset, QUALITY_PRESETS } from './effects/qualityTiers.js'
 import { createTrackParticles } from './effects/trackParticles.js'
+import { createSkidmarks } from './effects/skidmarks.js'
 import { createEngineAudio } from './audio/engineAudio.js'
 import { createInput, createKeyboardSource, createTouchSource } from './controls/createInput.js'
 import { createGamepadSource } from './controls/createGamepad.js'
@@ -101,6 +102,8 @@ scene.background = new Color(initialPreset.fogColor)
 scene.fog = new Fog(initialPreset.fogColor, initialPreset.fogNear, initialPreset.fogFar)
 const skyDome = createSkyDome({ radius: 820, sunDirection: [30, 60, -20] })
 scene.add(skyDome.mesh)
+const sunGlare = createSunGlareSprite({ sunDirection: [30, 60, -20] })
+scene.add(sunGlare.sprite)
 let envMap = null
 const ensureEnvMap = () => {
   if (!envMap) envMap = createProceduralEnvMap(renderer)
@@ -125,7 +128,8 @@ const circuit = createCircuitData()
 const circuitPhysics = createCircuitPhysics(world, circuit)
 const circuitView = createCircuitView(circuit, { textureSet, qualityTier: controlSettings.qualityTier })
 scene.add(circuitView.group)
-const trackParticles = createTrackParticles(scene, { maxParticles: QUALITY_PRESETS.high.maxParticles })
+const trackParticles = createTrackParticles(scene, { maxParticles: QUALITY_PRESETS.ultra.maxParticles })
+const skidmarks = createSkidmarks(scene, { maxQuads: 192 })
 let records = loadRecords()
 let currentMode = getGameMode(DEFAULT_MODE_ID)
 let currentLaps = DEFAULT_LAP_COUNT
@@ -213,27 +217,31 @@ const updateStandings = () => {
   raceSession.state.positionLabel = standings.playerPositionLabel
 }
 updateStandings()
-const chase = createChaseCamera(camera)
+const chase = createChaseCamera(camera, { qualityTier: controlSettings.qualityTier })
 const composer = createComposer(renderer, scene, camera, { qualityTier: controlSettings.qualityTier })
 const applyQualitySettings = (tier) => {
   const preset = getQualityPreset(tier)
   renderer.applyQuality(preset.id)
   composer.setQuality(preset.id)
+  chase.applyQuality(preset.id)
   scene.background.setHex(preset.fogColor)
   scene.fog.color.setHex(preset.fogColor)
   scene.fog.near = preset.fogNear
   scene.fog.far = preset.fogFar
   scene.environment = preset.envMap ? ensureEnvMap() : null
+  sunGlare.setVisible(preset.sunGlare)
   textureSet.setQuality(preset.id, maxAnisotropy)
   circuitView.applyQuality(preset.id, textureSet)
   view.applyQuality(preset.id)
   for (let i = 0; i < aiRacers.length; i++) aiRacers[i].view.applyQuality(preset.id)
   trackParticles.setEnabled(preset.particles, preset.maxParticles)
+  skidmarks.setEnabled(preset.skidmarks)
   sun.castShadow = preset.shadows
   if (preset.shadows && sun.shadow.mapSize.x !== preset.shadowMapSize) {
     sun.shadow.mapSize.set(preset.shadowMapSize, preset.shadowMapSize)
     sun.shadow.map?.dispose?.()
     sun.shadow.map = null
+    sun.shadow.needsUpdate = true
   }
 }
 applyQualitySettings(controlSettings.qualityTier)
@@ -311,6 +319,7 @@ const doRestart = () => {
   lastCountdownCue = ''
   engineAudio.resetDebounce()
   trackParticles.clear()
+  skidmarks.clear()
   resetCarToStart()
   resetAiGrid()
   standings.reset()
@@ -324,6 +333,7 @@ const doPauseToggle = () => {
 const openMainMenu = () => {
   release()
   trackParticles.clear()
+  skidmarks.clear()
   inMenu = true
   overlays.setMenuOpen(true)
   mainMenu.show(records)
@@ -332,6 +342,8 @@ const startMode = (modeId, lapCount) => {
   release()
   lastCountdownCue = ''
   engineAudio.resetDebounce()
+  trackParticles.clear()
+  skidmarks.clear()
   currentMode = getGameMode(modeId)
   currentLaps = validateLapCount(lapCount)
   setAiActive(currentMode.aiCount > 0)
@@ -398,8 +410,10 @@ addEventListener('beforeunload', () => {
   engineAudio.dispose()
   composer.dispose()
   trackParticles.dispose()
+  skidmarks.dispose()
   textureSet.dispose()
   envMap?.dispose()
+  sunGlare.dispose()
   skyDome.dispose()
   circuitView.dispose()
   view.dispose()
@@ -499,7 +513,7 @@ addEventListener('resize', () => {
   composer.setSize(innerWidth, innerHeight)
 })
 
-let frameMs = 16.7, debugAge = 1
+let frameMs = 16.7, debugAge = 1, windElapsed = 0
 startLoop(renderer, (dt) => {
   if (contextLost || runtimeStatus.getState().state === RUNTIME_STATES.ERROR) return
   input = controls.read()
@@ -527,18 +541,18 @@ startLoop(renderer, (dt) => {
     }
     prev.lerp(car.body.position, alpha, pos)
     prevQ.slerp(car.body.quaternion, alpha, quat)
-    view.sync(pos, quat, car.vehicle)
+    view.sync(pos, quat, car.vehicle, car.state)
     if (aiActive) {
       for (let i = 0; i < aiRacers.length; i++) {
         const ai = aiRacers[i]
         ai.prev.lerp(ai.car.body.position, alpha, ai.pos)
         ai.prevQ.slerp(ai.car.body.quaternion, alpha, ai.quat)
-        ai.view.sync(ai.pos, ai.quat, ai.car.vehicle)
+        ai.view.sync(ai.pos, ai.quat, ai.car.vehicle, ai.car.state)
       }
     }
     chase.update(view.chassis, car.state.kmh, dt)
   } else if (inMenu) {
-    view.sync(car.body.position, car.body.quaternion, car.vehicle)
+    view.sync(car.body.position, car.body.quaternion, car.vehicle, car.state)
     chase.update(view.chassis, 0, dt)
   }
   prevPhase = raceSession.state.phase
@@ -552,10 +566,14 @@ startLoop(renderer, (dt) => {
   audioTickOpts.active = !inMenu && raceSession.state.phase === RACE_PHASES.RUNNING
   engineAudio.update(car.state, audioTickOpts)
   if (audioTickOpts.active) {
-    trackParticles.emitCarEffects(car, isOffTrack(car.body.position.x, car.body.position.z), dt)
+    const offTrackNow = isOffTrack(car.body.position.x, car.body.position.z)
+    trackParticles.emitCarEffects(car, offTrackNow, dt)
+    skidmarks.emitFromCar(car, offTrackNow)
   }
 
+  windElapsed += dt
   frameMs += (dt * 1000 - frameMs) * 0.05
+  circuitView.updateWind(windElapsed)
   circuitView.updateStartLights(inMenu ? null : raceSession.state)
   hud.update(car.state, controls.last, raceSession.state, car.cfg.maxRpm)
   overlays.update(raceSession.state)

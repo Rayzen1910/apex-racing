@@ -36,11 +36,13 @@ function createMemoryStorage() {
 }
 
 test('quality tier presets enforce low bypass, mobile default, and pixel ratio caps', () => {
-  assert.deepEqual([...QUALITY_TIERS], ['low', 'medium', 'high'])
+  assert.deepEqual([...QUALITY_TIERS], ['low', 'medium', 'high', 'ultra'])
   assert.equal(isValidQualityTier('low'), true)
-  assert.equal(isValidQualityTier('ultra'), false)
+  assert.equal(isValidQualityTier('ultra'), true)
+  assert.equal(isValidQualityTier('extreme'), false)
   assert.equal(normalizeQualityTier('invalid', 'low'), 'low')
   assert.equal(normalizeQualityTier('high', 'low'), 'high')
+  assert.equal(normalizeQualityTier('ultra', 'low'), 'ultra')
 
   assert.equal(QUALITY_PRESETS.low.useComposer, false)
   assert.equal(QUALITY_PRESETS.low.shadows, false)
@@ -48,11 +50,14 @@ test('quality tier presets enforce low bypass, mobile default, and pixel ratio c
   assert.equal(QUALITY_PRESETS.medium.shadows, false)
   assert.equal(QUALITY_PRESETS.high.useComposer, true)
   assert.equal(QUALITY_PRESETS.high.shadows, true)
+  assert.equal(QUALITY_PRESETS.ultra.useComposer, true)
+  assert.equal(QUALITY_PRESETS.ultra.shadows, true)
   assert.equal(getQualityPreset('unknown', 'low').id, 'low')
 
   assert.equal(computeEffectivePixelRatio(3.0, 'low'), 1.0)
   assert.equal(computeEffectivePixelRatio(3.0, 'medium'), 1.5)
   assert.equal(computeEffectivePixelRatio(3.0, 'high'), 2.0)
+  assert.equal(computeEffectivePixelRatio(3.0, 'ultra'), 2.0)
   assert.equal(computeEffectivePixelRatio(0.5, 'low'), 0.75)
   assert.equal(computeEffectivePixelRatio(NaN, 'medium'), 1.0)
 

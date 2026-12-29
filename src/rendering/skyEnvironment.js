@@ -11,6 +11,10 @@ import {
   MeshBasicMaterial,
   PlaneGeometry,
   PMREMGenerator,
+  CanvasTexture,
+  Sprite,
+  SpriteMaterial,
+  AdditiveBlending,
 } from 'three'
 
 export const SKY_PALETTE = Object.freeze({
@@ -118,6 +122,58 @@ export function createProceduralEnvMap(renderer, { palette = SKY_PALETTE } = {})
     texture: renderTarget.texture,
     dispose() {
       renderTarget.dispose()
+    },
+  }
+}
+
+// Lightweight additive sun glare sprite aligned to the directional sun (Ultra tier only).
+export function createSunGlareSprite({ sunDirection = [30, 60, -20], distance = 680, scale = 190 } = {}) {
+  let texture = null
+  if (typeof document !== 'undefined') {
+    const size = 128
+    const canvas = document.createElement('canvas')
+    canvas.width = size
+    canvas.height = size
+    const ctx = canvas.getContext('2d')
+    if (ctx) {
+      const half = size * 0.5
+      const grad = ctx.createRadialGradient(half, half, 0, half, half, half)
+      grad.addColorStop(0, 'rgba(255,250,224,0.85)')
+      grad.addColorStop(0.22, 'rgba(255,235,180,0.38)')
+      grad.addColorStop(0.55, 'rgba(255,215,150,0.08)')
+      grad.addColorStop(1, 'rgba(255,215,150,0.0)')
+      ctx.fillStyle = grad
+      ctx.fillRect(0, 0, size, size)
+      texture = new CanvasTexture(canvas)
+      texture.needsUpdate = true
+    }
+  }
+  const material = new SpriteMaterial({
+    map: texture ?? undefined,
+    color: 0xfff3cf,
+    transparent: true,
+    opacity: 0.55,
+    blending: AdditiveBlending,
+    depthWrite: false,
+    depthTest: true,
+    fog: false,
+  })
+  const sprite = new Sprite(material)
+  const dir = new Vector3(sunDirection[0], sunDirection[1], sunDirection[2]).normalize()
+  sprite.position.copy(dir).multiplyScalar(distance)
+  sprite.scale.set(scale, scale, 1)
+  sprite.frustumCulled = false
+  sprite.visible = false
+
+  return {
+    sprite,
+    setVisible(visible) {
+      sprite.visible = Boolean(visible)
+    },
+    dispose() {
+      sprite.parent?.remove(sprite)
+      material.dispose()
+      texture?.dispose?.()
     },
   }
 }

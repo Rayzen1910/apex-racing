@@ -10,7 +10,9 @@ export function createRenderer({ qualityTier = 'medium', onContextLost, onContex
     activeTier = tier
     const preset = getQualityPreset(tier)
     renderer.setPixelRatio(computeEffectivePixelRatio(devicePixelRatio, preset.id))
+    const prevShadows = renderer.shadowMap.enabled
     renderer.shadowMap.enabled = preset.shadows
+    if (preset.shadows && !prevShadows) renderer.shadowMap.needsUpdate = true
     renderer.toneMappingExposure = preset.toneMappingExposure
   }
   applyQuality(qualityTier)

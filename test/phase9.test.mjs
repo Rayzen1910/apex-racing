@@ -1,7 +1,14 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { SRGBColorSpace, NoColorSpace, RepeatWrapping } from 'three'
-import { QUALITY_PRESETS } from '../src/effects/qualityTiers.js'
+import { QUALITY_PRESETS, resolveDefaultQualityTier } from '../src/effects/qualityTiers.js'
+import {
+  DEFAULT_CONTROL_SETTINGS,
+  normalizeControlSettings,
+  saveControlSettings,
+  loadControlSettings,
+  resetControlSettings,
+} from '../src/controls/settings.js'
 import {
   TEXTURE_PRESETS,
   resolveAnisotropy,
@@ -168,4 +175,43 @@ test('createParticlePool reuses fixed slots, clamps capacity, fades, and clears'
   assert.equal(pool.activeCount, 1)
   pool.clear()
   assert.equal(pool.activeCount, 0)
+})
+
+test('phase 9.1 ultra tier preset fields, anisotropy clamping, and settings persistence', () => {
+  const high = QUALITY_PRESETS.high
+  const ultra = QUALITY_PRESETS.ultra
+
+  assert.equal(ultra.id, 'ultra')
+  assert.equal(ultra.label, 'Ultra')
+  assert.equal(ultra.pixelRatioCap, 2.0)
+  assert.equal(ultra.shadows, true)
+  assert.equal(ultra.shadowMapSize, 2048)
+  assert.ok(ultra.shadowMapSize > high.shadowMapSize)
+  assert.equal(ultra.useComposer, true)
+  assert.equal(ultra.smaa, true)
+  assert.equal(ultra.vignette, true)
+  assert.equal(ultra.bloom, true)
+  assert.equal(ultra.colorGrading, true)
+  assert.equal(high.bloom, false)
+  assert.equal(high.colorGrading, false)
+  assert.equal(ultra.clearcoat, true)
+  assert.equal(ultra.envMap, true)
+  assert.equal(ultra.particles, true)
+  assert.ok(ultra.maxParticles > high.maxParticles)
+  assert.ok(ultra.toneMappingExposure >= high.toneMappingExposure)
+  assert.equal(resolveAnisotropy('ultra', 8), 8)
+  assert.equal(resolveAnisotropy('ultra', 16), 16)
+  assert.equal(resolveDefaultQualityTier({ isMobile: true, hasTouch: true, maxTouchPoints: 5, userAgent: 'Android' }), 'low')
+  assert.equal(resolveDefaultQualityTier({ isMobile: false, hasTouch: false, maxTouchPoints: 0, userAgent: 'Windows' }), 'medium')
+
+  const store = new Map()
+  const storage = {
+    getItem: (k) => (store.has(k) ? store.get(k) : null),
+    setItem: (k, v) => { store.set(k, String(v)) },
+  }
+  assert.equal(normalizeControlSettings({ qualityTier: 'ultra' }).qualityTier, 'ultra')
+  assert.equal(normalizeControlSettings({ qualityTier: 'mythic' }).qualityTier, DEFAULT_CONTROL_SETTINGS.qualityTier)
+  saveControlSettings({ ...DEFAULT_CONTROL_SETTINGS, qualityTier: 'ultra' }, storage)
+  assert.equal(loadControlSettings(storage).qualityTier, 'ultra')
+  assert.equal(resetControlSettings(storage).qualityTier, DEFAULT_CONTROL_SETTINGS.qualityTier)
 })

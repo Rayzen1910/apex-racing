@@ -123,15 +123,16 @@ function buildSurfaceMaps(surfaceKey, anisotropy, canvasFactory) {
       let roughNorm = 0.5 + n * 0.45
 
       if (surfaceKey === 'asphalt') {
-        // Subtle aggregate grain + worn longitudinal rubbered racing groove
-        const groove = Math.exp(-Math.pow((u - 0.3) * 7.5, 2)) + Math.exp(-Math.pow((u - 0.7) * 7.5, 2))
+        // Subtle aggregate grain + racing-line center rubber darkening & twin tire grooves (Medium+)
+        const centerRubber = Math.exp(-Math.pow((u - 0.5) * 4.2, 2))
+        const groove = Math.exp(-Math.pow((u - 0.32) * 7.5, 2)) + Math.exp(-Math.pow((u - 0.68) * 7.5, 2))
         const speckle = rng() > 0.94 ? 14 : rng() < 0.04 ? -12 : 0
-        const delta = n * 18 + speckle - groove * 11
+        const delta = n * 18 + speckle - groove * 11 - centerRubber * 8
         dr = delta
         dg = delta
         db = delta + 1
         height = 0.5 + n * 0.65 + (speckle > 0 ? 0.12 : 0)
-        roughNorm = 0.65 + n * 0.4 - groove * 0.35
+        roughNorm = 0.66 + n * 0.4 - groove * 0.3 - centerRubber * 0.18
       } else if (surfaceKey === 'gravel') {
         // Tileable pebble-like contrast for runoff traps
         const pebble = (Math.sin(u * Math.PI * 16) * Math.cos(v * Math.PI * 16)) * 0.12
@@ -151,13 +152,15 @@ function buildSurfaceMaps(surfaceKey, anisotropy, canvasFactory) {
         height = 0.5 + n * 0.55 + wave * 0.02
         roughNorm = 0.72 + n * 0.35
       } else {
-        // Kerb fine concrete/paint texture multiplied by vertex colors
-        const grit = n * 14
+        // Kerb concrete grain + light paint wear/tire scuff weathering (Medium+)
+        const edgeWear = Math.exp(-Math.pow(u * 4.5, 2)) + Math.exp(-Math.pow((1 - u) * 5.0, 2))
+        const scuff = Math.sin(v * Math.PI * 10 + u * 6.0) > 0.55 ? -18 : 0
+        const grit = n * 16 - edgeWear * 22 + scuff * 0.55
         dr = grit
         dg = grit
         db = grit
-        height = 0.5 + n * 0.4
-        roughNorm = 0.55 + n * 0.35
+        height = 0.5 + n * 0.42 - edgeWear * 0.12
+        roughNorm = 0.58 + n * 0.35 + edgeWear * 0.2
       }
 
       aData[idx] = clampByte(baseR + dr)
