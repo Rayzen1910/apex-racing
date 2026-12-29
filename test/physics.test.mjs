@@ -39,9 +39,30 @@ test('acceleration and weight transfer', () => {
 test('braking from speed', () => {
   const { car, run } = rig(); run(6, { throttle: 1 })
   const from = car.state.kmh, z = car.body.position.z; let t = 0
-  run(8, { brake: 1 }, () => { if (car.state.kmh > 2) t += FIXED_STEP })
+  run(8, { brake: 1, allowReverse: false }, () => { if (car.state.kmh > 2) t += FIXED_STEP })
   log('brake', { from, seconds: t, metres: car.body.position.z - z, end: car.state.kmh, x: car.body.position.x })
   assert.ok(car.state.kmh < 2 && t > 1 && t < 6 && Math.abs(car.body.position.x) < 2)
+})
+test('reverse gear engages at standstill, caps speed, and exits cleanly to gear 1 on throttle', () => {
+  const { car, run } = rig()
+  run(2.5, { brake: 1, source: 'keyboard' })
+  log('reverse', { speed: car.state.speed, kmh: car.state.kmh, gear: car.state.gear, reversing: car.state.reversing })
+  assert.equal(car.state.reversing, true)
+  assert.equal(car.state.gear, 0)
+  assert.ok(car.state.speed < -3 && car.state.speed >= -13.2, `reverse speed out of expected cap: ${car.state.speed}`)
+
+  // Throttle while moving backward brakes to a stop and shifts cleanly back to forward gear 1.
+  run(3.0, { throttle: 1, source: 'keyboard' })
+  assert.equal(car.state.reversing, false)
+  assert.ok(car.state.gear >= 1)
+  assert.ok(car.state.speed > 5, `expected forward acceleration after exiting reverse, got ${car.state.speed}`)
+
+  // AI braking at standstill must never accidentally enter reverse gear.
+  const aiRig = rig()
+  aiRig.run(1.5, { brake: 1, source: 'ai' })
+  assert.equal(aiRig.car.state.reversing, false)
+  assert.equal(aiRig.car.state.gear, 1)
+  assert.ok(Math.abs(aiRig.car.state.speed) < 0.5)
 })
 test('steers both ways, symmetrically, without rolling over', () => {
   const res = [-1, 1].map((steer) => {

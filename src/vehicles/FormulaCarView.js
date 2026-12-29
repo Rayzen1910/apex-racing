@@ -13,12 +13,14 @@ import {
   SphereGeometry,
   TubeGeometry,
   BufferGeometry,
+  Color,
   Float32BufferAttribute,
   CatmullRomCurve3,
   MeshPhysicalMaterial,
   MeshStandardMaterial,
   MeshBasicMaterial,
   CanvasTexture,
+  Quaternion,
   RepeatWrapping,
   SRGBColorSpace,
   NoColorSpace,
@@ -26,6 +28,8 @@ import {
   Vector3,
 } from 'three'
 import { getQualityPreset } from '../effects/qualityTiers.js'
+import { BODY_TYPES, getCarSpec, validateLiveryStyle, validateHexColor, validateRacingNumber } from './carCatalog.js'
+import { acquireBodyGeos, releaseBodyGeos, buildNonFormulaBody } from './carBodyBuilders.js'
 
 export const COMPOUND_HEX = Object.freeze({
   soft: '#e1062c',
@@ -145,6 +149,216 @@ export function computeRearLedState({
     target.blinkHz = 0
   }
   return target
+}
+
+// Pure visual body-damage animation state machine (zero Three.js deps, zero alloc per step).
+export function createBodyDamageRig() {
+  return {
+    stage: 'healthy',
+    recoilPitch: 0,
+    recoilRoll: 0,
+    recoilVelPitch: 0,
+    recoilVelRoll: 0,
+    hitSide: 0,
+    bentAngle: 0,
+    wheelCamber: 0,
+    wheelWobble: 0,
+    wheelWobblePhase: 0,
+    scorchAmount: 0,
+    detached: false,
+    detachActive: false,
+    detachAge: 0,
+    detachLife: 2.2,
+    detachX: 0,
+    detachY: 0,
+    detachZ: 0,
+    detachVx: 0,
+    detachVy: 0,
+    detachVz: 0,
+    detachRx: 0,
+    detachRy: 0,
+    detachRz: 0,
+    detachSx: 0,
+    detachSy: 0,
+    detachSz: 0,
+    explodeTimer: 0,
+    explodeHopY: 0,
+    explodeTiltX: 0,
+    explodeTiltZ: 0,
+    ghostTimer: 0,
+    ghostDuration: 1.2,
+    ghostOpacity: 1.0,
+  }
+}
+
+export function triggerBodyImpact(rig, intensity = 0.5, side = 0, dirZ = 1) {
+  if (!rig) return rig
+  const k = Math.max(0.15, Math.min(1.0, Number(intensity) || 0.5))
+  const s = Math.max(-1, Math.min(1, Number(side) || 0))
+  const dz = Number(dirZ) >= 0 ? 1 : -1
+  rig.recoilVelPitch += dz * k * 3.2
+  rig.recoilVelRoll += (s !== 0 ? -Math.sign(s) : (k > 0.6 ? 0.5 : -0.35)) * k * 2.8
+  if (Math.abs(s) > 0.2) rig.hitSide = Math.sign(s)
+  return rig
+}
+
+export function triggerBodyExplode(rig) {
+  if (!rig) return rig
+  rig.stage = 'exploded'
+  rig.explodeTimer = 1.85
+  rig.explodeHopY = 0.42
+  rig.explodeTiltX = -0.18
+  rig.explodeTiltZ = (rig.hitSide !== 0 ? rig.hitSide : 1) * 0.22
+  rig.scorchAmount = Math.max(rig.scorchAmount, 0.72)
+  rig.recoilVelPitch -= 2.6
+  rig.recoilVelRoll += (rig.hitSide !== 0 ? rig.hitSide : 1) * 2.4
+  return rig
+}
+
+export function triggerGhostRecovery(rig, durationSec = 1.2) {
+  if (!rig) return rig
+  resetBodyDamageRig(rig)
+  const dur = Math.max(0.2, Math.min(3.0, Number(durationSec) || 1.2))
+  rig.ghostDuration = dur
+  rig.ghostTimer = dur
+  rig.ghostOpacity = 0.42
+  return rig
+}
+
+export function resetBodyDamageRig(rig) {
+  if (!rig) return rig
+  rig.stage = 'healthy'
+  rig.recoilPitch = 0
+  rig.recoilRoll = 0
+  rig.recoilVelPitch = 0
+  rig.recoilVelRoll = 0
+  rig.hitSide = 0
+  rig.bentAngle = 0
+  rig.wheelCamber = 0
+  rig.wheelWobble = 0
+  rig.wheelWobblePhase = 0
+  rig.scorchAmount = 0
+  rig.detached = false
+  rig.detachActive = false
+  rig.detachAge = 0
+  rig.detachX = rig.detachY = rig.detachZ = 0
+  rig.detachVx = rig.detachVy = rig.detachVz = 0
+  rig.detachRx = rig.detachRy = rig.detachRz = 0
+  rig.detachSx = rig.detachSy = rig.detachSz = 0
+  rig.explodeTimer = 0
+  rig.explodeHopY = 0
+  rig.explodeTiltX = 0
+  rig.explodeTiltZ = 0
+  rig.ghostTimer = 0
+  rig.ghostOpacity = 1.0
+  return rig
+}
+
+export function stepBodyDamageRig(rig, damageStage = 'healthy', dt = 0) {
+  if (!rig) return false
+  const step = Math.max(0, Math.min(0.1, Number(dt) || 0))
+  const st = damageStage || 'healthy'
+  rig.stage = st
+
+  // Damped spring chassis recoil (settles cleanly within ~0.25s).
+  if (step > 0) {
+    const k = 260
+    const damp = 24
+    rig.recoilVelPitch += (-k * rig.recoilPitch - damp * rig.recoilVelPitch) * step
+    rig.recoilVelRoll += (-k * rig.recoilRoll - damp * rig.recoilVelRoll) * step
+    rig.recoilPitch += rig.recoilVelPitch * step
+    rig.recoilRoll += rig.recoilVelRoll * step
+    if (Math.abs(rig.recoilPitch) < 0.0004 && Math.abs(rig.recoilVelPitch) < 0.004) {
+      rig.recoilPitch = 0; rig.recoilVelPitch = 0
+    }
+    if (Math.abs(rig.recoilRoll) < 0.0004 && Math.abs(rig.recoilVelRoll) < 0.004) {
+      rig.recoilRoll = 0; rig.recoilVelRoll = 0
+    }
+    rig.recoilPitch = Math.max(-0.26, Math.min(0.26, rig.recoilPitch))
+    rig.recoilRoll = Math.max(-0.28, Math.min(0.28, rig.recoilRoll))
+  }
+
+  // Heavy damage (smoke+): bent wing/splitter & subtle front wheel wobble/camber.
+  const isDamaged = st === 'smoke' || st === 'fire' || st === 'exploded'
+  const isCritical = st === 'fire' || st === 'exploded'
+  const bendTarget = isCritical ? 0.22 : (isDamaged ? 0.11 : 0.0)
+  const camberTarget = isCritical ? 0.14 : (isDamaged ? 0.085 : 0.0)
+  const blend = step > 0 ? Math.min(1, step * 8.0) : 0
+  rig.bentAngle += (bendTarget - rig.bentAngle) * blend
+  rig.wheelCamber += (camberTarget - rig.wheelCamber) * blend
+  if (isDamaged) {
+    rig.wheelWobblePhase += step * 18.0
+    rig.wheelWobble = Math.sin(rig.wheelWobblePhase) * (isCritical ? 0.08 : 0.045)
+  } else {
+    rig.wheelWobble = 0
+  }
+
+  // Critical damage (fire/exploded): progressive scorch darkening tint.
+  const scorchTarget = st === 'exploded' ? 0.78 : (st === 'fire' ? 0.56 : 0.0)
+  rig.scorchAmount += (scorchTarget - rig.scorchAmount) * (step > 0 ? Math.min(1, step * 3.0) : 0)
+  if (Math.abs(rig.scorchAmount) < 0.003 && scorchTarget === 0) rig.scorchAmount = 0
+
+  // Detach trigger (runs once on entering fire/exploded until reset/recovered).
+  let justDetached = false
+  if (isCritical && !rig.detached) {
+    rig.detached = true
+    rig.detachActive = true
+    rig.detachAge = 0
+    justDetached = true
+  }
+
+  if (rig.detachActive && step > 0) {
+    rig.detachAge += step
+    if (rig.detachAge >= rig.detachLife) {
+      rig.detachActive = false
+    } else {
+      rig.detachVy -= 14.5 * step
+      rig.detachX += rig.detachVx * step
+      rig.detachY += rig.detachVy * step
+      rig.detachZ += rig.detachVz * step
+      if (rig.detachY < 0.12) {
+        rig.detachY = 0.12
+        rig.detachVy = Math.abs(rig.detachVy) * 0.36
+        rig.detachVx *= 0.66
+        rig.detachVz *= 0.66
+        rig.detachSx *= 0.68
+        rig.detachSy *= 0.68
+        rig.detachSz *= 0.68
+      }
+      rig.detachRx += rig.detachSx * step
+      rig.detachRy += rig.detachSy * step
+      rig.detachRz += rig.detachSz * step
+    }
+  }
+
+  // Explosion visual hop / tilt settles into smoking wreck pose.
+  if (rig.explodeTimer > 0 && step > 0) {
+    rig.explodeTimer = Math.max(0, rig.explodeTimer - step)
+    const decay = Math.exp(-5.0 * step)
+    rig.explodeHopY *= decay
+    if (rig.explodeHopY < 0.004) rig.explodeHopY = 0
+  } else if (st !== 'exploded' && step > 0) {
+    rig.explodeHopY += (0 - rig.explodeHopY) * Math.min(1, step * 8)
+    rig.explodeTiltX += (0 - rig.explodeTiltX) * Math.min(1, step * 8)
+    rig.explodeTiltZ += (0 - rig.explodeTiltZ) * Math.min(1, step * 8)
+    if (Math.abs(rig.explodeTiltX) < 0.002) rig.explodeTiltX = 0
+    if (Math.abs(rig.explodeTiltZ) < 0.002) rig.explodeTiltZ = 0
+  }
+
+  // Ghost-blink semi-transparency (~1.2s) after recovery/respawn.
+  if (rig.ghostTimer > 0 && step > 0) {
+    rig.ghostTimer = Math.max(0, rig.ghostTimer - step)
+    if (rig.ghostTimer <= 0) {
+      rig.ghostOpacity = 1.0
+    } else {
+      const blink = Math.sin(rig.ghostTimer * 24.0) * 0.5 + 0.5
+      rig.ghostOpacity = 0.38 + blink * 0.44
+    }
+  } else if (rig.ghostTimer <= 0) {
+    rig.ghostOpacity = 1.0
+  }
+
+  return justDetached
 }
 
 function toCssHex(color, fallback = '#d7263d') {
@@ -517,11 +731,11 @@ function createRimCoverTexture() {
   const ctx = canvas.getContext('2d')
   if (!ctx) return null
   const c = size * 0.5
-  ctx.fillStyle = '#171b22'
+  ctx.fillStyle = '#c8d0dc'
   ctx.beginPath()
   ctx.arc(c, c, c, 0, Math.PI * 2)
   ctx.fill()
-  ctx.strokeStyle = '#333b48'
+  ctx.strokeStyle = '#8b95a5'
   ctx.lineWidth = 6
   ctx.beginPath()
   ctx.arc(c, c, c * 0.86, 0, Math.PI * 2)
@@ -532,9 +746,9 @@ function createRimCoverTexture() {
     ctx.save()
     ctx.translate(c, c)
     ctx.rotate((i * Math.PI * 2) / 6)
-    ctx.fillStyle = '#0c0f14'
+    ctx.fillStyle = '#141820'
     ctx.fillRect(-4, c * 0.32, 8, c * 0.46)
-    ctx.fillStyle = '#475569'
+    ctx.fillStyle = '#eef2f7'
     ctx.fillRect(5, c * 0.34, 3, c * 0.42)
     ctx.restore()
   }
@@ -790,10 +1004,42 @@ export function createCarView(scene, cfg, livery = {}, options = {}) {
     envMapIntensity: envBase() * 1.15,
   }))
 
-  const primaryMat = paintMat(livery.primary ?? 0xd7263d, 0.46, 0.25)
-  const accentMat = paintMat(livery.accent ?? 0xf2f2f2, 0.22, 0.28)
+  const basePrimaryColor = new Color(livery.primary ?? 0xd7263d)
+  const baseAccentColor = new Color(livery.accent ?? 0xf2f2f2)
+  const scorchColor = new Color(0x141210)
+  const primaryMat = paintMat(basePrimaryColor.getHex(), 0.46, 0.25)
+  const accentMat = paintMat(baseAccentColor.getHex(), 0.22, 0.28)
   const helmetMat = paintMat(livery.helmet ?? 0xf2f2f2, 0.18, 0.20)
   const mirrorHousingMat = primaryMat
+  const glassMat = trackMat(new MeshPhysicalMaterial({
+    color: 0x0b1220,
+    metalness: 0.72,
+    roughness: 0.10,
+    clearcoat: ccStrength(),
+    clearcoatRoughness: 0.05,
+    envMapIntensity: envBase() * 1.35,
+  }))
+  const headlightMat = trackMat(new MeshStandardMaterial({
+    color: 0xf8fafc,
+    emissive: 0xe2f2ff,
+    emissiveIntensity: 1.6,
+    roughness: 0.2,
+    metalness: 0.1,
+  }))
+  const tailLightMat = trackMat(new MeshStandardMaterial({
+    color: 0x450a0a,
+    emissive: 0xe1062c,
+    emissiveIntensity: 1.5,
+    roughness: 0.25,
+    metalness: 0.1,
+  }))
+  const evGlowMat = trackMat(new MeshStandardMaterial({
+    color: 0x0e2a36,
+    emissive: 0x06b6d4,
+    emissiveIntensity: 1.55,
+    roughness: 0.22,
+    metalness: 0.4,
+  }))
 
   const carbonMat = trackMat(new MeshStandardMaterial({
     color: shared.carbon ? 0xffffff : 0x181c23,
@@ -837,11 +1083,11 @@ export function createCarView(scene, cfg, livery = {}, options = {}) {
     envMapIntensity: envBase() * 1.2,
   }))
   const rimMat = trackMat(new MeshStandardMaterial({
-    color: shared.rimCoverTex ? 0xffffff : 0x202630,
+    color: validateHexColor(livery.rim, '#334155'),
     map: shared.rimCoverTex ?? null,
-    metalness: 0.58,
-    roughness: 0.36,
-    envMapIntensity: envBase() * 0.72,
+    metalness: 0.62,
+    roughness: 0.34,
+    envMapIntensity: envBase() * 0.78,
   }))
   const nutLeftMat = trackMat(new MeshStandardMaterial({ color: 0xe1062c, metalness: 0.65, roughness: 0.32 }))
   const nutRightMat = trackMat(new MeshStandardMaterial({ color: 0x2563eb, metalness: 0.65, roughness: 0.32 }))
@@ -895,143 +1141,247 @@ export function createCarView(scene, cfg, livery = {}, options = {}) {
     metalness: 0.3,
   }))
 
-  const clearcoatMats = [primaryMat, accentMat, helmetMat, visorMat]
+  const clearcoatMats = [primaryMat, accentMat, helmetMat, visorMat, glassMat]
   const envMats = [
     { mat: primaryMat, scale: 1.15 },
     { mat: accentMat, scale: 1.15 },
     { mat: helmetMat, scale: 1.15 },
     { mat: visorMat, scale: 1.2 },
+    { mat: glassMat, scale: 1.35 },
     { mat: carbonMat, scale: 0.48 },
     { mat: tyreMat, scale: 0.16 },
     { mat: sidewallMat, scale: 0.14 },
     { mat: titaniumMat, scale: 1.1 },
     { mat: mirrorGlassMat, scale: 1.4 },
-    { mat: rimMat, scale: 0.72 },
+    { mat: rimMat, scale: 0.78 },
   ]
   if (decalMat) envMats.push({ mat: decalMat, scale: 0.55 })
 
-  const shadowCasters = []
-  const shadowReceivers = []
+  const ghostMats = [primaryMat, accentMat, helmetMat, visorMat, glassMat, carbonMat, tyreMat, titaniumMat, rimMat, mirrorGlassMat, tCamAccentMat]
+  const ghostBaseTransparent = ghostMats.map((m) => Boolean(m.transparent))
+  let ghostActive = false
+  let lastScorch = -1
+  let lastDecalKey = `${livery.number ?? 1}|${livery.code ?? 'APX'}|${toCssHex(livery.primary ?? 0xd7263d)}|${toCssHex(livery.accent ?? 0xf2f2f2)}`
+  let currentDecalTex = decalTex
+
+  const chassis = new Group()
+  const bodyVisual = new Group()
+  chassis.add(bodyVisual)
+  const bodyRoot = new Group()
+  bodyVisual.add(bodyRoot)
+
+  let bodyShadowCasters = []
+  let bodyShadowReceivers = []
+  const wheelShadowCasters = []
+  const wheelShadowReceivers = []
   let isCarVisible = true
   const syncShadowFlags = () => {
     const enabled = isCarVisible && Boolean(activePreset.shadows)
-    for (let i = 0; i < shadowCasters.length; i++) shadowCasters[i].castShadow = enabled
-    for (let i = 0; i < shadowReceivers.length; i++) shadowReceivers[i].receiveShadow = enabled
+    for (let i = 0; i < bodyShadowCasters.length; i++) bodyShadowCasters[i].castShadow = enabled
+    for (let i = 0; i < bodyShadowReceivers.length; i++) bodyShadowReceivers[i].receiveShadow = enabled
+    for (let i = 0; i < wheelShadowCasters.length; i++) wheelShadowCasters[i].castShadow = enabled
+    for (let i = 0; i < wheelShadowReceivers.length; i++) wheelShadowReceivers[i].receiveShadow = enabled
   }
 
-  const chassis = new Group()
-  const add = (geo, m, x, y, z, parent = chassis, { cast = true, receive = true } = {}) => {
+  const addBody = (geo, m, x, y, z, parent = bodyRoot, { cast = true, receive = true } = {}) => {
     const o = new Mesh(geo, m)
     o.position.set(x, y, z)
-    if (cast) shadowCasters.push(o)
-    if (receive) shadowReceivers.push(o)
+    if (cast) bodyShadowCasters.push(o)
+    if (receive) bodyShadowReceivers.push(o)
+    parent.add(o)
+    return o
+  }
+  const addWheelMesh = (geo, m, x, y, z, parent, { cast = true, receive = true } = {}) => {
+    const o = new Mesh(geo, m)
+    o.position.set(x, y, z)
+    if (cast) wheelShadowCasters.push(o)
+    if (receive) wheelShadowReceivers.push(o)
     parent.add(o)
     return o
   }
 
-  // Floor & edge strakes + angled rear diffuser with 5 carbon strakes
-  add(g.floor, carbonMat, 0, -0.145, -0.12)
-  for (const s of [-1, 1]) {
-    add(g.floorEdgeStrake, carbonMat, s * 0.695, -0.105, -0.22)
-  }
-  const diffRamp = add(g.diffuserRamp, carbonMat, 0, -0.055, -1.72)
-  diffRamp.rotation.x = 0.24
-  for (const dx of [-0.42, -0.21, 0, 0.21, 0.42]) {
-    add(g.diffuserStrake, carbonMat, dx, -0.02, -1.74)
+  let currentBodyType = null
+  let acquiredBodyGeoType = null
+  let currentLiveryStyle = validateLiveryStyle(livery.livery ?? 'stripes')
+  let activeStripes = []
+  let activeDualTones = []
+  let aeroRearFlap = null
+  let aeroFrontFlap1 = null
+  let aeroFrontFlap2 = null
+  let detachTarget = null
+  let frontDamageGroup = null
+  let isFormulaArmsVisible = true
+  const detachedMesh = new Mesh(g.frontMainplane, carbonMat)
+  detachedMesh.visible = false
+  scene.add(detachedMesh)
+
+  const applyLiveryStyle = (style) => {
+    currentLiveryStyle = validateLiveryStyle(style)
+    const showStripes = currentLiveryStyle === 'stripes'
+    for (let i = 0; i < activeStripes.length; i++) activeStripes[i].visible = showStripes
+    const dualMat = currentLiveryStyle === 'dual_tone'
+      ? accentMat
+      : (currentLiveryStyle === 'carbon' ? carbonMat : primaryMat)
+    for (let i = 0; i < activeDualTones.length; i++) {
+      activeDualTones[i].material = dualMat
+    }
   }
 
-  // Sculpted monocoque, tapered nose cone, accent stripe, engine cover, airbox, T-cam, shark fin
-  add(g.monocoque, primaryMat, 0, 0, 0)
-  add(g.nose, primaryMat, 0, 0, 0)
-  const noseStripe = add(g.noseStripe, accentMat, 0, 0.184, 1.54, chassis, { cast: false, receive: true })
-  noseStripe.rotation.x = 0.128
-  add(g.engineCover, primaryMat, 0, 0, 0)
-  add(g.sharkFin, accentMat, 0, 0.44, -1.04)
-  add(g.airbox, primaryMat, 0, 0, 0)
-  add(g.airboxHole, darkIntakeMat, 0, 0.60, -0.135, chassis, { cast: false, receive: false })
-  add(g.tCamPylon, carbonMat, 0, 0.77, -0.24)
-  add(g.tCamPod, tCamAccentMat, 0, 0.84, -0.24)
-  for (const s of [-1, 1]) {
-    add(g.tCamCap, tCamAccentMat, s * 0.135, 0.84, -0.24)
+  const clearBodyRoot = () => {
+    if (detachTarget) detachTarget.visible = true
+    detachedMesh.visible = false
+    while (bodyRoot.children.length > 0) bodyRoot.remove(bodyRoot.children[0])
+    if (acquiredBodyGeoType) {
+      releaseBodyGeos(acquiredBodyGeoType)
+      acquiredBodyGeoType = null
+    }
+    bodyShadowCasters = []
+    bodyShadowReceivers = []
+    activeStripes = []
+    activeDualTones = []
+    aeroRearFlap = null
+    aeroFrontFlap1 = null
+    aeroFrontFlap2 = null
+    detachTarget = null
+    frontDamageGroup = null
   }
 
-  // Curved undercut sidepods + cooling intake openings + aero brows
-  add(g.sidepodL, primaryMat, 0, 0, 0)
-  add(g.sidepodR, primaryMat, 0, 0, 0)
-  for (const s of [-1, 1]) {
-    add(g.intakeHole, darkIntakeMat, s * 0.445, 0.136, 0.548, chassis, { cast: false, receive: false })
-    add(g.intakeBrow, accentMat, s * 0.452, 0.236, 0.50)
+  const sharedMatsBundle = {
+    primaryMat, accentMat, carbonMat, darkIntakeMat, titaniumMat,
+    glassMat, headlightMat, tailLightMat, evGlowMat, brakeLightMat, decalMat,
   }
 
-  // Racing number decals on nose top and left/right shark-fin sides
-  if (decalMat) {
-    const nDecal = add(g.noseDecal, decalMat, 0, 0.205, 1.42, chassis, { cast: false, receive: true })
-    nDecal.rotation.order = 'YXZ'
-    nDecal.rotation.x = -Math.PI / 2 + 0.124
-    const lDecal = add(g.sideDecal, decalMat, 0.017, 0.46, -1.02, chassis, { cast: false, receive: true })
-    lDecal.rotation.y = Math.PI / 2
-    const rDecal = add(g.sideDecal, decalMat, -0.017, 0.46, -1.02, chassis, { cast: false, receive: true })
-    rDecal.rotation.y = -Math.PI / 2
+  const buildActiveBody = (bodyTypeRaw) => {
+    const nextType = bodyTypeRaw && bodyTypeRaw !== BODY_TYPES.FORMULA ? bodyTypeRaw : BODY_TYPES.FORMULA
+    if (currentBodyType === nextType) return
+    clearBodyRoot()
+    currentBodyType = nextType
+    isFormulaArmsVisible = nextType === BODY_TYPES.FORMULA
+
+    if (nextType === BODY_TYPES.FORMULA) {
+      const add = addBody
+      const stripes = []
+      const duals = []
+      add(g.floor, carbonMat, 0, -0.145, -0.12)
+      for (const s of [-1, 1]) add(g.floorEdgeStrake, carbonMat, s * 0.695, -0.105, -0.22)
+      const diffRamp = add(g.diffuserRamp, carbonMat, 0, -0.055, -1.72)
+      diffRamp.rotation.x = 0.24
+      for (const dx of [-0.42, -0.21, 0, 0.21, 0.42]) add(g.diffuserStrake, carbonMat, dx, -0.02, -1.74)
+
+      add(g.monocoque, primaryMat, 0, 0, 0)
+      add(g.nose, primaryMat, 0, 0, 0)
+      const noseStripe = add(g.noseStripe, accentMat, 0, 0.184, 1.54, bodyRoot, { cast: false, receive: true })
+      noseStripe.rotation.x = 0.128
+      stripes.push(noseStripe)
+      const engCover = add(g.engineCover, primaryMat, 0, 0, 0)
+      duals.push(engCover)
+      add(g.sharkFin, accentMat, 0, 0.44, -1.04)
+      duals.push(add(g.airbox, primaryMat, 0, 0, 0))
+      add(g.airboxHole, darkIntakeMat, 0, 0.60, -0.135, bodyRoot, { cast: false, receive: false })
+      add(g.tCamPylon, carbonMat, 0, 0.77, -0.24)
+      add(g.tCamPod, tCamAccentMat, 0, 0.84, -0.24)
+      for (const s of [-1, 1]) add(g.tCamCap, tCamAccentMat, s * 0.135, 0.84, -0.24)
+
+      duals.push(add(g.sidepodL, primaryMat, 0, 0, 0))
+      duals.push(add(g.sidepodR, primaryMat, 0, 0, 0))
+      for (const s of [-1, 1]) {
+        add(g.intakeHole, darkIntakeMat, s * 0.445, 0.136, 0.548, bodyRoot, { cast: false, receive: false })
+        add(g.intakeBrow, accentMat, s * 0.452, 0.236, 0.50)
+      }
+
+      if (decalMat) {
+        const nDecal = add(g.noseDecal, decalMat, 0, 0.205, 1.42, bodyRoot, { cast: false, receive: true })
+        nDecal.rotation.order = 'YXZ'
+        nDecal.rotation.x = -Math.PI / 2 + 0.124
+        const lDecal = add(g.sideDecal, decalMat, 0.017, 0.46, -1.02, bodyRoot, { cast: false, receive: true })
+        lDecal.rotation.y = Math.PI / 2
+        const rDecal = add(g.sideDecal, decalMat, -0.017, 0.46, -1.02, bodyRoot, { cast: false, receive: true })
+        rDecal.rotation.y = -Math.PI / 2
+      }
+
+      add(g.cockpitWell, darkIntakeMat, 0, 0.14, 0.12, bodyRoot, { cast: false, receive: true })
+      add(g.headrest, accentMat, 0, 0.28, -0.10)
+      add(g.helmet, helmetMat, 0, 0.355, 0.10)
+      const visor = add(g.visor, visorMat, 0, 0.365, 0.105, bodyRoot, { cast: false, receive: true })
+      visor.rotation.x = 0.08
+      add(g.halo, carbonMat, 0, 0, 0)
+      add(g.haloPillar, carbonMat, 0, 0, 0)
+
+      for (const s of [-1, 1]) {
+        add(g.mirrorBody, mirrorHousingMat, s * 0.52, 0.35, 0.56)
+        const glass = add(g.mirrorGlass, mirrorGlassMat, s * 0.52, 0.35, 0.514, bodyRoot, { cast: false, receive: false })
+        glass.rotation.y = Math.PI
+        const hStalk = add(g.mirrorStalkHoriz, carbonMat, s * 0.36, 0.32, 0.555)
+        hStalk.rotation.z = s * 0.18
+        add(g.mirrorStalkVert, carbonMat, s * 0.50, 0.28, 0.53)
+      }
+
+      // Front wing group bends on smoke damage and detaches cleanly on fire/exploded.
+      frontDamageGroup = new Group()
+      bodyRoot.add(frontDamageGroup)
+      detachTarget = add(g.frontMainplane, carbonMat, 0, -0.10, 2.38, frontDamageGroup)
+      aeroFrontFlap1 = add(g.frontFlap1, primaryMat, 0, -0.02, 2.29, frontDamageGroup)
+      aeroFrontFlap1.rotation.x = 0.22
+      aeroFrontFlap2 = add(g.frontFlap2, accentMat, 0, 0.055, 2.18, frontDamageGroup)
+      aeroFrontFlap2.rotation.x = 0.36
+      for (const s of [-1, 1]) {
+        add(g.frontEndplate, primaryMat, s * 0.96, 0.0, 2.38, frontDamageGroup)
+        const dp = add(g.frontDiveplane, accentMat, s * 0.985, 0.02, 2.36, frontDamageGroup)
+        dp.rotation.x = 0.15
+        add(g.frontPylon, carbonMat, s * 0.085, -0.02, 2.28, frontDamageGroup)
+      }
+
+      const beam = add(g.rearBeamWing, carbonMat, 0, 0.24, -2.08)
+      beam.rotation.x = 0.16
+      const rm = add(g.rearMainplane, carbonMat, 0, 0.55, -2.20)
+      rm.rotation.x = 0.18
+      aeroRearFlap = add(g.rearDrsFlap, accentMat, 0, 0.71, -2.31)
+      aeroRearFlap.rotation.x = 0.44
+      add(g.drsPod, accentMat, 0, 0.65, -2.25)
+      for (const s of [-1, 1]) {
+        add(g.rearEndplate, primaryMat, s * 0.67, 0.48, -2.22)
+        add(g.rearPylon, carbonMat, s * 0.145, 0.34, -2.14)
+      }
+
+      const ex = add(g.exhaustPipe, titaniumMat, 0, 0.155, -1.94)
+      ex.rotation.x = 0.06
+      const exIn = add(g.exhaustInner, darkIntakeMat, 0, 0.155, -1.95, bodyRoot, { cast: false, receive: false })
+      exIn.rotation.x = 0.06
+      for (const s of [-1, 1]) {
+        add(g.exhaustWaste, titaniumMat, s * 0.095, 0.145, -1.92)
+        add(g.brakeDuct, carbonMat, s * 0.56, -0.02, cfg.axleZ)
+        add(g.brakeDuct, carbonMat, s * 0.51, -0.02, -cfg.axleZ)
+      }
+      add(g.crashStructure, carbonMat, 0, 0.07, -2.08)
+      add(g.brakeLight, brakeLightMat, 0, 0.07, -2.26, bodyRoot, { cast: false, receive: false })
+
+      activeStripes = stripes
+      activeDualTones = duals
+    } else {
+      const geoEntry = acquireBodyGeos(nextType, createLoftedGeometry)
+      acquiredBodyGeoType = nextType
+      const built = buildNonFormulaBody({
+        bodyType: nextType,
+        bg: geoEntry.geos,
+        mats: sharedMatsBundle,
+        add: addBody,
+        parent: bodyRoot,
+        cfg,
+      })
+      activeStripes = built.stripes
+      activeDualTones = built.dualTones
+      aeroRearFlap = built.aeroRearFlap
+      aeroFrontFlap1 = built.aeroFrontFlap1
+      aeroFrontFlap2 = built.aeroFrontFlap2
+      detachTarget = built.detachTarget
+      frontDamageGroup = built.frontDamageGroup
+    }
+
+    applyLiveryStyle(currentLiveryStyle)
+    syncShadowFlags()
   }
 
-  // Open cockpit well, padded headrest, driver helmet, visor, seamless Halo
-  add(g.cockpitWell, darkIntakeMat, 0, 0.14, 0.12, chassis, { cast: false, receive: true })
-  add(g.headrest, accentMat, 0, 0.28, -0.10)
-  add(g.helmet, helmetMat, 0, 0.355, 0.10)
-  const visor = add(g.visor, visorMat, 0, 0.365, 0.105, chassis, { cast: false, receive: true })
-  visor.rotation.x = 0.08
-  add(g.halo, carbonMat, 0, 0, 0)
-  add(g.haloPillar, carbonMat, 0, 0, 0)
-
-  // Wing mirrors on aero stalks
-  for (const s of [-1, 1]) {
-    add(g.mirrorBody, mirrorHousingMat, s * 0.52, 0.35, 0.56)
-    const glass = add(g.mirrorGlass, mirrorGlassMat, s * 0.52, 0.35, 0.514, chassis, { cast: false, receive: false })
-    glass.rotation.y = Math.PI
-    const hStalk = add(g.mirrorStalkHoriz, carbonMat, s * 0.36, 0.32, 0.555)
-    hStalk.rotation.z = s * 0.18
-    add(g.mirrorStalkVert, carbonMat, s * 0.50, 0.28, 0.53)
-  }
-
-  // Multi-element front wing + curved endplates + diveplanes + pylons
-  add(g.frontMainplane, carbonMat, 0, -0.10, 2.38)
-  const ff1 = add(g.frontFlap1, primaryMat, 0, -0.02, 2.29)
-  ff1.rotation.x = 0.22
-  const ff2 = add(g.frontFlap2, accentMat, 0, 0.055, 2.18)
-  ff2.rotation.x = 0.36
-  for (const s of [-1, 1]) {
-    add(g.frontEndplate, primaryMat, s * 0.96, 0.0, 2.38)
-    const dp = add(g.frontDiveplane, accentMat, s * 0.985, 0.02, 2.36)
-    dp.rotation.x = 0.15
-    add(g.frontPylon, carbonMat, s * 0.085, -0.02, 2.28)
-  }
-
-  // Multi-element rear wing + curved endplates + beam wing + DRS actuator pod
-  const beam = add(g.rearBeamWing, carbonMat, 0, 0.24, -2.08)
-  beam.rotation.x = 0.16
-  const rm = add(g.rearMainplane, carbonMat, 0, 0.55, -2.20)
-  rm.rotation.x = 0.18
-  const drs = add(g.rearDrsFlap, accentMat, 0, 0.71, -2.31)
-  drs.rotation.x = 0.44
-  add(g.drsPod, accentMat, 0, 0.65, -2.25)
-  for (const s of [-1, 1]) {
-    add(g.rearEndplate, primaryMat, s * 0.67, 0.48, -2.22)
-    add(g.rearPylon, carbonMat, s * 0.145, 0.34, -2.14)
-  }
-
-  // Metallic titanium exhaust + wastegate pipes + crash structure + brake light
-  const ex = add(g.exhaustPipe, titaniumMat, 0, 0.155, -1.94)
-  ex.rotation.x = 0.06
-  const exIn = add(g.exhaustInner, darkIntakeMat, 0, 0.155, -1.95, chassis, { cast: false, receive: false })
-  exIn.rotation.x = 0.06
-  for (const s of [-1, 1]) {
-    add(g.exhaustWaste, titaniumMat, s * 0.095, 0.145, -1.92)
-    // Non-rotating inboard aero brake ducts
-    add(g.brakeDuct, carbonMat, s * 0.56, -0.02, cfg.axleZ)
-    add(g.brakeDuct, carbonMat, s * 0.51, -0.02, -cfg.axleZ)
-  }
-  add(g.crashStructure, carbonMat, 0, 0.07, -2.08)
-  add(g.brakeLight, brakeLightMat, 0, 0.07, -2.26, chassis, { cast: false, receive: false })
+  buildActiveBody(livery.bodyType ?? (livery.carId ? getCarSpec(livery.carId).bodyType : BODY_TYPES.FORMULA))
 
   scene.add(chassis)
 
@@ -1056,37 +1406,39 @@ export function createCarView(scene, cfg, livery = {}, options = {}) {
     const w = new Group()
     const width = i < 2 ? 0.32 : 0.42
     const isLeft = i % 2 === 0
-    const tyreMesh = add(g.tyre, tyreMat, 0, 0, 0, w)
+    const tyreMesh = addWheelMesh(g.tyre, tyreMat, 0, 0, 0, w)
     tyreMesh.scale.x = width
 
     // Compound sidewall stripe rings on outer & inner faces
-    const outerSide = add(g.sidewallRing, sidewallMat, width * 0.5 + 0.002, 0, 0, w, { cast: false, receive: true })
+    const outerSide = addWheelMesh(g.sidewallRing, sidewallMat, width * 0.5 + 0.002, 0, 0, w, { cast: false, receive: true })
     outerSide.rotation.y = Math.PI / 2
-    const innerSide = add(g.sidewallRing, sidewallMat, -(width * 0.5 + 0.002), 0, 0, w, { cast: false, receive: true })
+    const innerSide = addWheelMesh(g.sidewallRing, sidewallMat, -(width * 0.5 + 0.002), 0, 0, w, { cast: false, receive: true })
     innerSide.rotation.y = -Math.PI / 2
 
     // Aero wheel covers + center-lock hub nut (left red / right blue)
     const rimOut = isLeft ? width * 0.46 : -width * 0.46
-    add(g.rimCover, rimMat, rimOut, 0, 0, w, { cast: true, receive: true })
-    add(g.hubNut, isLeft ? nutLeftMat : nutRightMat, isLeft ? width * 0.50 : -width * 0.50, 0, 0, w, { cast: false, receive: true })
+    addWheelMesh(g.rimCover, rimMat, rimOut, 0, 0, w, { cast: true, receive: true })
+    addWheelMesh(g.hubNut, isLeft ? nutLeftMat : nutRightMat, isLeft ? width * 0.50 : -width * 0.50, 0, 0, w, { cast: false, receive: true })
 
     // Brake disc visible inside rim on heavy braking (High/Ultra glow)
-    add(g.brakeDisc, brakeGlowMat, 0, 0, 0, w, { cast: false, receive: false })
+    addWheelMesh(g.brakeDisc, brakeGlowMat, 0, 0, 0, w, { cast: false, receive: false })
 
     scene.add(w)
     return w
   })
 
-  // Suspension wishbones and pushrods (carbon fiber, dynamically aimed each frame)
+  // Suspension wishbones and pushrods (carbon fiber, dynamically aimed each frame on open-wheel)
   const arms = [0, 1, 2, 3].flatMap((i) => [[0.02, -0.25], [0.02, 0.25], [0.28, 0]].map(([y, dz]) => ({
     i,
-    mesh: add(g.armUnit, carbonMat, 0, 0, 0),
+    mesh: addWheelMesh(g.armUnit, carbonMat, 0, 0, 0, chassis),
     from: new Vector3((i % 2 ? -1 : 1) * 0.2, y, (i < 2 ? 1 : -1) * cfg.axleZ + dz),
   })))
 
   syncShadowFlags()
 
+  const damageRig = createBodyDamageRig()
   const up = new Vector3(0, 1, 0), end = new Vector3(), fwd = new Vector3()
+  const detachWorldPos = new Vector3(), detachWorldQ = new Quaternion()
   const brakeScratch = { lightIntensity: 0, glowIntensity: 0 }
   const ledInScratch = { brake: 0, harvesting: false, damageStage: 'healthy', phaseSec: 0 }
   const ledOutScratch = { intensity: 0, critical: false, blinkHz: 0 }
@@ -1094,9 +1446,75 @@ export function createCarView(scene, cfg, livery = {}, options = {}) {
   let ledPhase = ((Number(livery.number) || 0) * 0.19) % 1
   let lastLedCritical = false
 
+  const syncScorchTint = () => {
+    const s = damageRig.scorchAmount
+    if (Math.abs(s - lastScorch) < 0.004) return
+    lastScorch = s
+    primaryMat.color.copy(basePrimaryColor).lerp(scorchColor, s)
+    accentMat.color.copy(baseAccentColor).lerp(scorchColor, s * 0.85)
+  }
+
+  const syncGhostOpacity = () => {
+    const wantGhost = damageRig.ghostTimer > 0
+    if (wantGhost !== ghostActive) {
+      ghostActive = wantGhost
+      for (let i = 0; i < ghostMats.length; i++) {
+        const m = ghostMats[i]
+        const nextTrans = wantGhost || ghostBaseTransparent[i]
+        const changed = Boolean(m.transparent) !== nextTrans
+        m.transparent = nextTrans
+        if (!wantGhost) m.opacity = 1.0
+        if (changed) m.needsUpdate = true
+      }
+    }
+    if (wantGhost) {
+      const op = damageRig.ghostOpacity
+      for (let i = 0; i < ghostMats.length; i++) ghostMats[i].opacity = op
+    }
+  }
+
+  const spawnDetachedPart = () => {
+    if (!detachTarget) return
+    chassis.updateMatrixWorld(true)
+    detachTarget.getWorldPosition(detachWorldPos)
+    detachTarget.getWorldQuaternion(detachWorldQ)
+    detachTarget.visible = false
+    detachedMesh.geometry = detachTarget.geometry
+    detachedMesh.material = detachTarget.material
+    detachedMesh.position.copy(detachWorldPos)
+    detachedMesh.quaternion.copy(detachWorldQ)
+    detachedMesh.visible = true
+    damageRig.detachX = detachWorldPos.x
+    damageRig.detachY = detachWorldPos.y
+    damageRig.detachZ = detachWorldPos.z
+    damageRig.detachRx = detachedMesh.rotation.x
+    damageRig.detachRy = detachedMesh.rotation.y
+    damageRig.detachRz = detachedMesh.rotation.z
+    const side = damageRig.hitSide !== 0 ? damageRig.hitSide : 1
+    damageRig.detachVx = side * 2.8 + (Math.sin(ledPhase * 12) * 1.4)
+    damageRig.detachVy = 5.4
+    damageRig.detachVz = (currentBodyType === BODY_TYPES.FORMULA ? 2.4 : -2.2)
+    damageRig.detachSx = 7.2
+    damageRig.detachSy = side * 5.8
+    damageRig.detachSz = 6.4
+  }
+
+  const resetDamageVisuals = () => {
+    resetBodyDamageRig(damageRig)
+    bodyVisual.position.set(0, 0, 0)
+    bodyVisual.rotation.set(0, 0, 0)
+    if (frontDamageGroup) frontDamageGroup.rotation.set(0, 0, 0)
+    if (detachTarget) detachTarget.visible = true
+    detachedMesh.visible = false
+    lastScorch = -1
+    syncScorchTint()
+    syncGhostOpacity()
+  }
+
   return {
     chassis,
     contactShadow,
+    damageRig,
     applyQuality(tier) {
       activePreset = getQualityPreset(tier)
       const cc = ccStrength()
@@ -1125,18 +1543,86 @@ export function createCarView(scene, cfg, livery = {}, options = {}) {
       chassis.visible = isCarVisible
       contactShadow.visible = isCarVisible && Boolean(activePreset.contactShadow && !activePreset.shadows)
       for (let i = 0; i < wheels.length; i++) wheels[i].visible = isCarVisible
+      for (let i = 0; i < arms.length; i++) arms[i].mesh.visible = isCarVisible && isFormulaArmsVisible
+      if (!isCarVisible) detachedMesh.visible = false
       syncShadowFlags()
     },
     setCompound(nextCompound) {
       const key = COMPOUND_HEX[nextCompound] ? nextCompound : 'soft'
       const nextTex = shared.compoundTextures[key] ?? null
+      const changed = Boolean(sidewallMat.transparent) !== Boolean(nextTex)
       sidewallMat.map = nextTex
       sidewallMat.color.set(nextTex ? 0xffffff : COMPOUND_HEX[key])
       sidewallMat.transparent = Boolean(nextTex)
       sidewallMat.alphaTest = nextTex ? 0.1 : 0.0
-      sidewallMat.needsUpdate = true
+      if (changed || nextTex) sidewallMat.needsUpdate = true
       return key
     },
+    setLoadout(loadout = {}) {
+      const spec = getCarSpec(loadout.carId)
+      const pHex = validateHexColor(loadout.primary, spec.defaults.primary)
+      const aHex = validateHexColor(loadout.accent, spec.defaults.accent)
+      const rHex = validateHexColor(loadout.rim, spec.defaults.rim)
+      const num = validateRacingNumber(loadout.number, spec.defaults.number)
+      const code = String(loadout.code ?? 'APX').toUpperCase().slice(0, 3)
+
+      basePrimaryColor.set(pHex)
+      baseAccentColor.set(aHex)
+      rimMat.color.set(rHex)
+      evGlowMat.emissive.set(aHex)
+      evGlowMat.color.set(aHex).multiplyScalar(0.28)
+      lastScorch = -1
+      syncScorchTint()
+
+      if (loadout.tyre) this.setCompound(loadout.tyre)
+
+      const nextDecalKey = `${num}|${code}|${pHex}|${aHex}`
+      if (decalMat && nextDecalKey !== lastDecalKey) {
+        const nextTex = createNumberDecalTexture(num, code, pHex, aHex)
+        if (nextTex) {
+          if (currentDecalTex) {
+            const idx = localTextures.indexOf(currentDecalTex)
+            if (idx >= 0) localTextures.splice(idx, 1)
+            currentDecalTex.dispose()
+          }
+          currentDecalTex = nextTex
+          localTextures.push(nextTex)
+          decalMat.map = nextTex
+          decalMat.needsUpdate = true
+          lastDecalKey = nextDecalKey
+        }
+      }
+
+      const nextBodyType = loadout.bodyType ?? spec.bodyType
+      buildActiveBody(nextBodyType)
+      applyLiveryStyle(loadout.livery ?? spec.defaults.livery)
+      for (let i = 0; i < arms.length; i++) arms[i].mesh.visible = isCarVisible && isFormulaArmsVisible
+      return nextBodyType
+    },
+    triggerImpact(intensity = 0.5, side = 0, dirZ = 1) {
+      triggerBodyImpact(damageRig, intensity, side, dirZ)
+    },
+    triggerExplosion() {
+      triggerBodyExplode(damageRig)
+      if (!damageRig.detached) {
+        damageRig.detached = true
+        damageRig.detachActive = true
+        damageRig.detachAge = 0
+        spawnDetachedPart()
+      }
+    },
+    triggerRecoveryGhost(durationSec = 1.2) {
+      if (detachTarget) detachTarget.visible = true
+      detachedMesh.visible = false
+      triggerGhostRecovery(damageRig, durationSec)
+      bodyVisual.position.set(0, 0, 0)
+      bodyVisual.rotation.set(0, 0, 0)
+      if (frontDamageGroup) frontDamageGroup.rotation.set(0, 0, 0)
+      lastScorch = -1
+      syncScorchTint()
+      syncGhostOpacity()
+    },
+    resetDamageVisuals,
     sync(position, quaternion, vehicle, carState = null, fxState = null) {
       chassis.position.copy(position)
       chassis.quaternion.copy(quaternion)
@@ -1146,21 +1632,47 @@ export function createCarView(scene, cfg, livery = {}, options = {}) {
         contactShadow.position.set(position.x, 0.026, position.z)
         contactShadow.rotation.set(-Math.PI / 2, 0, Math.atan2(fwd.x, fwd.z))
       }
+      const dt = fxState ? Math.max(0, Math.min(0.1, Number(fxState.dt) || 0)) : 0
+      const damageStage = fxState?.damageStage || 'healthy'
+      if (fxState) {
+        const justDetached = stepBodyDamageRig(damageRig, damageStage, dt)
+        if (justDetached) spawnDetachedPart()
+        if (damageRig.detachActive && detachedMesh.visible) {
+          detachedMesh.position.set(damageRig.detachX, damageRig.detachY, damageRig.detachZ)
+          detachedMesh.rotation.set(damageRig.detachRx, damageRig.detachRy, damageRig.detachRz)
+        } else if (!damageRig.detachActive && detachedMesh.visible) {
+          detachedMesh.visible = false
+        }
+        bodyVisual.position.y = damageRig.explodeHopY
+        bodyVisual.rotation.x = damageRig.recoilPitch + damageRig.explodeTiltX
+        bodyVisual.rotation.z = damageRig.recoilRoll + damageRig.explodeTiltZ
+        if (frontDamageGroup) {
+          frontDamageGroup.rotation.z = damageRig.bentAngle * (damageRig.hitSide !== 0 ? damageRig.hitSide : 1)
+          frontDamageGroup.rotation.x = damageRig.bentAngle * 0.45
+        }
+        syncScorchTint()
+        syncGhostOpacity()
+      }
       if (carState) {
         computeBrakeLightState(carState.brake, carState.speed, activePreset.brakeGlow, brakeScratch)
         brakeGlowMat.emissiveIntensity = brakeScratch.glowIntensity
         if (fxState) {
-          const dt = Math.max(0, Math.min(0.1, Number(fxState.dt) || 0))
           const aeroTarget = computeActiveAeroTarget(carState, fxState)
           aeroOpen = stepActiveAero(aeroOpen, aeroTarget, dt)
-          drs.rotation.x = ACTIVE_AERO_CONFIG.rearClosedX + (ACTIVE_AERO_CONFIG.rearOpenX - ACTIVE_AERO_CONFIG.rearClosedX) * aeroOpen
-          ff1.rotation.x = ACTIVE_AERO_CONFIG.front1ClosedX + (ACTIVE_AERO_CONFIG.front1OpenX - ACTIVE_AERO_CONFIG.front1ClosedX) * aeroOpen
-          ff2.rotation.x = ACTIVE_AERO_CONFIG.front2ClosedX + (ACTIVE_AERO_CONFIG.front2OpenX - ACTIVE_AERO_CONFIG.front2ClosedX) * aeroOpen
+          if (aeroRearFlap) {
+            aeroRearFlap.rotation.x = ACTIVE_AERO_CONFIG.rearClosedX + (ACTIVE_AERO_CONFIG.rearOpenX - ACTIVE_AERO_CONFIG.rearClosedX) * aeroOpen
+          }
+          if (aeroFrontFlap1) {
+            aeroFrontFlap1.rotation.x = ACTIVE_AERO_CONFIG.front1ClosedX + (ACTIVE_AERO_CONFIG.front1OpenX - ACTIVE_AERO_CONFIG.front1ClosedX) * aeroOpen
+          }
+          if (aeroFrontFlap2) {
+            aeroFrontFlap2.rotation.x = ACTIVE_AERO_CONFIG.front2ClosedX + (ACTIVE_AERO_CONFIG.front2OpenX - ACTIVE_AERO_CONFIG.front2ClosedX) * aeroOpen
+          }
 
           ledPhase += dt
           ledInScratch.brake = carState.brake
           ledInScratch.harvesting = Boolean(fxState.harvesting)
-          ledInScratch.damageStage = fxState.damageStage || 'healthy'
+          ledInScratch.damageStage = damageStage
           ledInScratch.phaseSec = ledPhase
           computeRearLedState(ledInScratch, ledOutScratch)
           brakeLightMat.emissiveIntensity = activePreset.brakeLight ? ledOutScratch.intensity : 0.0
@@ -1181,15 +1693,27 @@ export function createCarView(scene, cfg, livery = {}, options = {}) {
         const t = info.worldTransform
         wheels[i].position.copy(t.position).sub(vehicle.chassisBody.position).add(position)
         wheels[i].quaternion.copy(t.quaternion)
+        if (i < 2 && (damageRig.wheelCamber > 0.002 || Math.abs(damageRig.wheelWobble) > 0.001)) {
+          const sideSign = i === 0 ? 1 : -1
+          wheels[i].rotateZ(sideSign * damageRig.wheelCamber)
+          wheels[i].rotateY(damageRig.wheelWobble)
+        }
       })
-      for (const a of arms) {
-        chassis.worldToLocal(end.copy(wheels[a.i].position)).sub(a.from)
-        a.mesh.scale.y = end.length()
-        a.mesh.position.copy(a.from).addScaledVector(end, 0.5)
-        a.mesh.quaternion.setFromUnitVectors(up, end.normalize())
+      if (isFormulaArmsVisible) {
+        for (const a of arms) {
+          a.mesh.visible = isCarVisible
+          chassis.worldToLocal(end.copy(wheels[a.i].position)).sub(a.from)
+          a.mesh.scale.y = end.length()
+          a.mesh.position.copy(a.from).addScaledVector(end, 0.5)
+          a.mesh.quaternion.setFromUnitVectors(up, end.normalize())
+        }
+      } else {
+        for (let i = 0; i < arms.length; i++) arms[i].mesh.visible = false
       }
     },
     dispose() {
+      clearBodyRoot()
+      scene.remove(detachedMesh)
       scene.remove(chassis)
       scene.remove(contactShadow)
       for (let i = 0; i < wheels.length; i++) scene.remove(wheels[i])
@@ -1197,8 +1721,8 @@ export function createCarView(scene, cfg, livery = {}, options = {}) {
       for (let i = 0; i < localTextures.length; i++) localTextures[i].dispose()
       materials.length = 0
       localTextures.length = 0
-      shadowCasters.length = 0
-      shadowReceivers.length = 0
+      wheelShadowCasters.length = 0
+      wheelShadowReceivers.length = 0
       releaseSharedAssets(shared)
     },
   }

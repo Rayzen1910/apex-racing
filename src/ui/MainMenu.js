@@ -27,6 +27,18 @@ import {
   createEmptyChampionship,
   getSortedDriverStandings,
 } from '../race/championship.js'
+import {
+  CAR_CATALOG,
+  LIVERY_STYLES,
+  PRIMARY_SWATCHES,
+  ACCENT_SWATCHES,
+  RIM_SWATCHES,
+  TUNING_LIMITS,
+  createDefaultGarageLoadout,
+  validateGarageLoadout,
+  getCarSpec,
+  computeCarDisplayStats,
+} from '../vehicles/carCatalog.js'
 import { formatRaceTime } from './RaceOverlays.js'
 
 function toCssHex(color, fallback = '#E1062C') {
@@ -43,11 +55,13 @@ export function createMainMenu(root, {
   initialAiCount = DEFAULT_AI_COUNT,
   initialDifficulty = DEFAULT_DIFFICULTY_ID,
   initialTyre = DEFAULT_TYRE_ID,
+  initialGarage = createDefaultGarageLoadout(),
   initialRecords = createEmptyRecords(),
   initialChampionship = createEmptyChampionship(),
   onPlay,
   onDifficultyChange,
   onTyreChange,
+  onGarageChange,
   onResetChampionship,
   onOpenControls,
 } = {}) {
@@ -81,6 +95,33 @@ export function createMainMenu(root, {
     `<button class="tyre-pill is-${t.id}" type="button" data-tyre="${t.id}" aria-pressed="false" aria-label="${t.label} tyre" title="${t.label} — ${t.summary}"><i class="tyre-dot"></i><span>${t.shortLabel}</span> ${t.label.slice(0, 3)}</button>`
   )).join('')
 
+  const renderSwatches = (group, swatches) => swatches.map((s) => (
+    `<button class="garage-swatch" type="button" data-swatch-group="${group}" data-color="${s.hex}" title="${s.name}" aria-label="${group} ${s.name}" style="background:${s.hex}"></button>`
+  )).join('')
+
+  const carCardsHtml = CAR_CATALOG.map((c) => (
+    `<button class="garage-car-card" type="button" data-car-id="${c.id}" aria-pressed="false">
+      <div class="garage-car-top">
+        <div class="garage-car-id">
+          <span class="garage-car-class">${c.classLabel}</span>
+          <b class="garage-car-name">${c.name}</b>
+        </div>
+        <span class="garage-free-badge">FREE</span>
+      </div>
+      <div class="garage-car-tag">${c.tagline}</div>
+      <div class="garage-stat-grid">
+        <div class="garage-stat-row"><span>SPEED</span><div class="garage-bar"><i data-stat="${c.id}-speed" style="width:${c.stats.speed}%"></i></div></div>
+        <div class="garage-stat-row"><span>GRIP</span><div class="garage-bar"><i data-stat="${c.id}-grip" style="width:${c.stats.grip}%"></i></div></div>
+        <div class="garage-stat-row"><span>ACCEL</span><div class="garage-bar"><i data-stat="${c.id}-accel" style="width:${c.stats.accel}%"></i></div></div>
+        <div class="garage-stat-row"><span>BRAKE</span><div class="garage-bar"><i data-stat="${c.id}-brake" style="width:${c.stats.brake}%"></i></div></div>
+      </div>
+    </button>`
+  )).join('')
+
+  const liveryButtonsHtml = LIVERY_STYLES.map((l) => (
+    `<button class="garage-pill" type="button" data-livery="${l.id}" aria-pressed="false">${l.label}</button>`
+  )).join('')
+
   const gridRowsHtml = DEFAULT_GRID_ROSTER.map((slot, i) => (
     `<div class="lobby-grid-row${slot.isPlayer ? ' is-player' : ''}" title="${slot.name} (${slot.code || ''}) #${slot.number ?? i + 1} — ${slot.team}">
       <span class="lobby-grid-pos">P${i + 1}</span>
@@ -111,9 +152,9 @@ export function createMainMenu(root, {
     </header>
 
     <main class="menu-main">
-      <div class="lobby-showcase-tag" aria-hidden="true">
-        <span class="race-kicker">CHASSIS // APEX-01</span>
-      </div>
+      <button id="lobby-showcase-btn" class="lobby-showcase-tag" type="button" title="Open Free Garage">
+        <span id="lobby-showcase-label" class="race-kicker">CHASSIS // APEX-01</span>
+      </button>
 
       <aside class="lobby-right-panel" aria-label="Session setup and intel">
         <div id="lobby-panel-mode" class="lobby-drawer">
@@ -184,6 +225,85 @@ export function createMainMenu(root, {
           </div>
         </div>
 
+        <div id="lobby-panel-garage" class="lobby-drawer" hidden>
+          <div class="lobby-panel-head">
+            <span class="race-kicker">FREE GARAGE · MODIF</span>
+            <button id="menu-garage-close" class="lobby-mini-close" type="button" aria-label="Close garage">&times;</button>
+          </div>
+          <div class="garage-tabs" role="tablist" aria-label="Garage sections">
+            <button class="garage-tab is-active" type="button" role="tab" data-garage-tab="garage" aria-selected="true">GARAGE</button>
+            <button class="garage-tab" type="button" role="tab" data-garage-tab="style" aria-selected="false">STYLE</button>
+            <button class="garage-tab" type="button" role="tab" data-garage-tab="tuning" aria-selected="false">TUNING</button>
+          </div>
+
+          <div id="garage-tab-garage" class="garage-tab-body">
+            <div class="garage-car-list">${carCardsHtml}</div>
+          </div>
+
+          <div id="garage-tab-style" class="garage-tab-body" hidden>
+            <div class="garage-group">
+              <span class="menu-label">PRIMARY PAINT</span>
+              <div class="garage-swatches">${renderSwatches('primary', PRIMARY_SWATCHES)}</div>
+            </div>
+            <div class="garage-group">
+              <span class="menu-label">ACCENT PAINT</span>
+              <div class="garage-swatches">${renderSwatches('accent', ACCENT_SWATCHES)}</div>
+            </div>
+            <div class="garage-group">
+              <span class="menu-label">WHEEL RIMS</span>
+              <div class="garage-swatches">${renderSwatches('rim', RIM_SWATCHES)}</div>
+            </div>
+            <div class="garage-group">
+              <span class="menu-label">LIVERY STYLE</span>
+              <div class="garage-livery-pills">${liveryButtonsHtml}</div>
+            </div>
+            <div class="garage-group garage-num-row">
+              <span class="menu-label">RACE NUMBER</span>
+              <div class="garage-num-ctrl">
+                <input id="garage-number-input" type="number" min="${TUNING_LIMITS.numberMin}" max="${TUNING_LIMITS.numberMax}" step="1" value="1" aria-label="Racing number">
+              </div>
+            </div>
+            <div class="garage-group">
+              <span class="menu-label">TYRE COMPOUND</span>
+              <div class="tyre-pills" role="group" aria-label="Garage tyre compound">
+                ${tyreButtonsHtml}
+              </div>
+            </div>
+          </div>
+
+          <div id="garage-tab-tuning" class="garage-tab-body" hidden>
+            <div class="garage-slider-row">
+              <div class="lobby-diff-head">
+                <span class="menu-label">DOWNFORCE / TOP SPEED</span>
+                <b id="garage-wing-val" class="garage-val">BALANCED</b>
+              </div>
+              <input id="garage-wing-slider" type="range" min="${TUNING_LIMITS.wingBiasMin}" max="${TUNING_LIMITS.wingBiasMax}" step="0.05" value="0">
+              <div class="garage-range-ends"><span>SPEED</span><span>DOWNFORCE</span></div>
+            </div>
+            <div class="garage-slider-row">
+              <div class="lobby-diff-head">
+                <span class="menu-label">BRAKE POWER</span>
+                <b id="garage-brake-val" class="garage-val">100%</b>
+              </div>
+              <input id="garage-brake-slider" type="range" min="${TUNING_LIMITS.brakePowerMin}" max="${TUNING_LIMITS.brakePowerMax}" step="0.01" value="1">
+            </div>
+            <div class="garage-slider-row">
+              <div class="lobby-diff-head">
+                <span class="menu-label">SUSPENSION</span>
+                <b id="garage-susp-val" class="garage-val">100%</b>
+              </div>
+              <input id="garage-susp-slider" type="range" min="${TUNING_LIMITS.suspensionMin}" max="${TUNING_LIMITS.suspensionMax}" step="0.01" value="1">
+            </div>
+            <div class="garage-tuning-stats">
+              <div class="garage-stat-row"><span>SPEED</span><div class="garage-bar"><i id="tune-stat-speed"></i></div><b id="tune-val-speed">84</b></div>
+              <div class="garage-stat-row"><span>GRIP</span><div class="garage-bar"><i id="tune-stat-grip"></i></div><b id="tune-val-grip">86</b></div>
+              <div class="garage-stat-row"><span>ACCEL</span><div class="garage-bar"><i id="tune-stat-accel"></i></div><b id="tune-val-accel">86</b></div>
+              <div class="garage-stat-row"><span>BRAKE</span><div class="garage-bar"><i id="tune-stat-brake"></i></div><b id="tune-val-brake">88</b></div>
+            </div>
+            <button id="garage-reset-stock" class="garage-reset-btn" type="button">RESET TO STOCK</button>
+          </div>
+        </div>
+
         <div id="lobby-panel-records" class="lobby-drawer" hidden>
           <div class="lobby-panel-head">
             <span class="race-kicker">SAVED RECORDS</span>
@@ -196,6 +316,10 @@ export function createMainMenu(root, {
 
     <footer class="lobby-bottombar">
       <nav class="lobby-nav" aria-label="Lobby navigation">
+        <button id="menu-nav-garage" class="lobby-nav-btn" type="button" aria-pressed="false">
+          <span class="lobby-nav-k">FREE MOD</span>
+          <span class="lobby-nav-t">GARAGE</span>
+        </button>
         <button id="menu-controls" class="lobby-nav-btn" type="button">
           <span class="lobby-nav-k">SETUP</span>
           <span class="lobby-nav-t">PREPARATION</span>
@@ -236,16 +360,23 @@ export function createMainMenu(root, {
   const gpBadgeEl = root.querySelector('.mode-card[data-mode="grand_prix"] .mode-badge')
   const previewGpTagEl = root.querySelector('#preview-gp-tag')
   const gridRowEls = [...root.querySelectorAll('.lobby-grid-row')]
+  const playerGridDotEl = gridRowEls[0]?.querySelector('.lobby-grid-dot')
+  const playerGridNumEl = gridRowEls[0]?.querySelector('.lobby-grid-num')
+  const showcaseBtn = root.querySelector('#lobby-showcase-btn')
+  const showcaseLabelEl = root.querySelector('#lobby-showcase-label')
   const bestLapEl = root.querySelector('#menu-best-lap')
   const inputBadgeEl = root.querySelector('#menu-input-badge')
   const playBtn = root.querySelector('#menu-play')
   const playMetaEl = root.querySelector('#menu-play-meta')
+  const garageNavBtn = root.querySelector('#menu-nav-garage')
+  const garageCloseBtn = root.querySelector('#menu-garage-close')
   const controlsBtn = root.querySelector('#menu-controls')
   const recordsBtn = root.querySelector('#menu-nav-records')
   const recordsCloseBtn = root.querySelector('#menu-records-close')
   const modeDrawerBtn = root.querySelector('#menu-nav-mode')
   const modeNavCodeEl = root.querySelector('#menu-nav-mode-code')
   const modePanel = root.querySelector('#lobby-panel-mode')
+  const garagePanel = root.querySelector('#lobby-panel-garage')
   const recordsPanel = root.querySelector('#lobby-panel-records')
   const recordsBody = root.querySelector('#lobby-records-body')
   const rightPanel = root.querySelector('.lobby-right-panel')
@@ -255,15 +386,106 @@ export function createMainMenu(root, {
   const previewTtTotalEl = root.querySelector('#preview-tt-total')
   const previewTtTotalLabelEl = root.querySelector('#preview-tt-total-label')
 
+  const garageTabs = [...root.querySelectorAll('.garage-tab')]
+  const garageTabBodies = {
+    garage: root.querySelector('#garage-tab-garage'),
+    style: root.querySelector('#garage-tab-style'),
+    tuning: root.querySelector('#garage-tab-tuning'),
+  }
+  const carCardBtns = [...root.querySelectorAll('.garage-car-card')]
+  const swatchBtns = [...root.querySelectorAll('.garage-swatch')]
+  const liveryBtns = [...root.querySelectorAll('.garage-pill')]
+  const numberInputEl = root.querySelector('#garage-number-input')
+  const wingSliderEl = root.querySelector('#garage-wing-slider')
+  const brakeSliderEl = root.querySelector('#garage-brake-slider')
+  const suspSliderEl = root.querySelector('#garage-susp-slider')
+  const wingValEl = root.querySelector('#garage-wing-val')
+  const brakeValEl = root.querySelector('#garage-brake-val')
+  const suspValEl = root.querySelector('#garage-susp-val')
+  const resetStockBtn = root.querySelector('#garage-reset-stock')
+  const tuneBarEls = {
+    speed: root.querySelector('#tune-stat-speed'),
+    grip: root.querySelector('#tune-stat-grip'),
+    accel: root.querySelector('#tune-stat-accel'),
+    brake: root.querySelector('#tune-stat-brake'),
+  }
+  const tuneValEls = {
+    speed: root.querySelector('#tune-val-speed'),
+    grip: root.querySelector('#tune-val-grip'),
+    accel: root.querySelector('#tune-val-accel'),
+    brake: root.querySelector('#tune-val-brake'),
+  }
+
   let selectedMode = getGameMode(initialMode).id
   let selectedLaps = validateLapCount(initialLaps)
   let selectedAiCount = validateAiCount(initialAiCount)
   let selectedDifficulty = validateDifficultyId(initialDifficulty)
   let selectedTyre = validateTyreId(initialTyre)
+  let garage = validateGarageLoadout({ ...initialGarage, tyre: selectedTyre })
   let records = initialRecords || createEmptyRecords()
   let championship = initialChampionship || createEmptyChampionship()
-  let activeDrawer = 'mode' // 'mode' | 'records' | 'none'
+  let activeDrawer = 'mode' // 'mode' | 'garage' | 'records' | 'none'
+  let activeGarageTab = 'garage' // 'garage' | 'style' | 'tuning'
   let lastInputLabel = ''
+
+  function emitGarage(nextPatch) {
+    garage = validateGarageLoadout({ ...garage, ...nextPatch })
+    selectedTyre = garage.tyre
+    onGarageChange?.(garage)
+    syncUI()
+  }
+
+  function syncGarageUI() {
+    const spec = getCarSpec(garage.carId)
+    if (showcaseLabelEl) showcaseLabelEl.textContent = `CHASSIS // ${spec.name} · #${garage.number}`
+    if (playerGridDotEl) playerGridDotEl.style.background = garage.primary
+    if (playerGridNumEl) playerGridNumEl.textContent = `#${garage.number}`
+
+    for (const tab of garageTabs) {
+      const active = tab.dataset.garageTab === activeGarageTab
+      tab.classList.toggle('is-active', active)
+      tab.setAttribute('aria-selected', String(active))
+    }
+    for (const [k, el] of Object.entries(garageTabBodies)) {
+      if (el) el.hidden = k !== activeGarageTab
+    }
+    for (const btn of carCardBtns) {
+      const active = btn.dataset.carId === garage.carId
+      btn.classList.toggle('is-selected', active)
+      btn.setAttribute('aria-pressed', String(active))
+    }
+    for (const btn of swatchBtns) {
+      const group = btn.dataset.swatchGroup
+      const color = (btn.dataset.color || '').toLowerCase()
+      const active = garage[group] === color
+      btn.classList.toggle('is-selected', active)
+      btn.setAttribute('aria-pressed', String(active))
+    }
+    for (const btn of liveryBtns) {
+      const active = btn.dataset.livery === garage.livery
+      btn.classList.toggle('is-selected', active)
+      btn.setAttribute('aria-pressed', String(active))
+    }
+    if (numberInputEl && document.activeElement !== numberInputEl) {
+      numberInputEl.value = String(garage.number)
+    }
+    if (wingSliderEl) wingSliderEl.value = String(garage.wingBias)
+    if (brakeSliderEl) brakeSliderEl.value = String(garage.brakePower)
+    if (suspSliderEl) suspSliderEl.value = String(garage.suspension)
+    if (wingValEl) {
+      wingValEl.textContent = garage.wingBias < -0.1
+        ? `LOW ${Math.round(garage.wingBias * 100)}%`
+        : (garage.wingBias > 0.1 ? `HIGH +${Math.round(garage.wingBias * 100)}%` : 'BALANCED')
+    }
+    if (brakeValEl) brakeValEl.textContent = `${Math.round(garage.brakePower * 100)}%`
+    if (suspValEl) suspValEl.textContent = `${Math.round(garage.suspension * 100)}%`
+
+    const disp = computeCarDisplayStats(garage)
+    for (const k of ['speed', 'grip', 'accel', 'brake']) {
+      if (tuneBarEls[k]) tuneBarEls[k].style.width = `${disp[k]}%`
+      if (tuneValEls[k]) tuneValEls[k].textContent = String(disp[k])
+    }
+  }
 
   function renderRecords() {
     const tt = records[MODE_IDS.TIME_TRIAL] || {}
@@ -366,22 +588,27 @@ export function createMainMenu(root, {
       gridRowEls[i].classList.toggle('is-active', active)
     }
 
+    const carSpec = getCarSpec(garage.carId)
     playMetaEl.textContent = isGp
-      ? `${modeDef.label} · ${lapsText} · ${selectedAiCount} AI · ${diffDef.label} · ${tyreSpec.label}`
-      : `${modeDef.label} · ${lapsText} · ${tyreSpec.label}`
+      ? `${carSpec.name} · ${modeDef.label} · ${lapsText} · ${selectedAiCount} AI · ${diffDef.label}`
+      : `${carSpec.name} · ${modeDef.label} · ${lapsText} · ${tyreSpec.label}`
     modeNavCodeEl.textContent = isGp
       ? `${modeDef.shortLabel} ${selectedLaps}L ${selectedAiCount}AI · ${diffDef.shortLabel}`
       : `${modeDef.shortLabel} · ${selectedLaps}L`
 
     modePanel.hidden = activeDrawer !== 'mode'
+    garagePanel.hidden = activeDrawer !== 'garage'
     recordsPanel.hidden = activeDrawer !== 'records'
     rightPanel.hidden = activeDrawer === 'none'
 
     modeDrawerBtn.classList.toggle('is-active', activeDrawer === 'mode')
     modeDrawerBtn.setAttribute('aria-expanded', String(activeDrawer === 'mode'))
+    garageNavBtn.classList.toggle('is-active', activeDrawer === 'garage')
+    garageNavBtn.setAttribute('aria-pressed', String(activeDrawer === 'garage'))
     recordsBtn.classList.toggle('is-active', activeDrawer === 'records')
     recordsBtn.setAttribute('aria-pressed', String(activeDrawer === 'records'))
 
+    syncGarageUI()
     if (activeDrawer === 'records') renderRecords()
   }
 
@@ -424,14 +651,105 @@ export function createMainMenu(root, {
     btn.addEventListener('click', (e) => {
       e.stopPropagation()
       selectedTyre = validateTyreId(btn.dataset.tyre)
+      garage = validateGarageLoadout({ ...garage, tyre: selectedTyre })
       onTyreChange?.(selectedTyre)
+      onGarageChange?.(garage)
       syncUI()
     }, { signal })
   }
 
+  for (const tab of garageTabs) {
+    tab.addEventListener('click', (e) => {
+      e.stopPropagation()
+      activeGarageTab = tab.dataset.garageTab || 'garage'
+      syncGarageUI()
+    }, { signal })
+  }
+
+  for (const btn of carCardBtns) {
+    btn.addEventListener('click', (e) => {
+      e.stopPropagation()
+      const nextSpec = getCarSpec(btn.dataset.carId)
+      emitGarage({
+        carId: nextSpec.id,
+        primary: nextSpec.defaults.primary,
+        accent: nextSpec.defaults.accent,
+        rim: nextSpec.defaults.rim,
+        livery: nextSpec.defaults.livery,
+        number: nextSpec.defaults.number,
+      })
+    }, { signal })
+  }
+
+  for (const btn of swatchBtns) {
+    btn.addEventListener('click', (e) => {
+      e.stopPropagation()
+      const group = btn.dataset.swatchGroup
+      const color = btn.dataset.color
+      if (group === 'primary' || group === 'accent' || group === 'rim') {
+        emitGarage({ [group]: color })
+      }
+    }, { signal })
+  }
+
+  for (const btn of liveryBtns) {
+    btn.addEventListener('click', (e) => {
+      e.stopPropagation()
+      emitGarage({ livery: btn.dataset.livery })
+    }, { signal })
+  }
+
+  numberInputEl?.addEventListener('input', (e) => {
+    e.stopPropagation()
+    const v = Number(numberInputEl.value)
+    if (Number.isFinite(v)) emitGarage({ number: v })
+  }, { signal })
+  numberInputEl?.addEventListener('change', (e) => {
+    e.stopPropagation()
+    emitGarage({ number: numberInputEl.value })
+    numberInputEl.value = String(garage.number)
+  }, { signal })
+
+  wingSliderEl?.addEventListener('input', (e) => {
+    e.stopPropagation()
+    emitGarage({ wingBias: Number(wingSliderEl.value) })
+  }, { signal })
+  brakeSliderEl?.addEventListener('input', (e) => {
+    e.stopPropagation()
+    emitGarage({ brakePower: Number(brakeSliderEl.value) })
+  }, { signal })
+  suspSliderEl?.addEventListener('input', (e) => {
+    e.stopPropagation()
+    emitGarage({ suspension: Number(suspSliderEl.value) })
+  }, { signal })
+
+  resetStockBtn?.addEventListener('click', (e) => {
+    e.stopPropagation()
+    const stock = createDefaultGarageLoadout(garage.carId)
+    emitGarage(stock)
+  }, { signal })
+
   playBtn.addEventListener('click', (e) => {
     e.stopPropagation()
     onPlay?.(selectedMode, selectedLaps, selectedAiCount, selectedDifficulty, selectedTyre)
+  }, { signal })
+
+  garageNavBtn.addEventListener('click', (e) => {
+    e.stopPropagation()
+    activeDrawer = activeDrawer === 'garage' ? 'mode' : 'garage'
+    syncUI()
+  }, { signal })
+
+  showcaseBtn?.addEventListener('click', (e) => {
+    e.stopPropagation()
+    activeDrawer = 'garage'
+    syncUI()
+  }, { signal })
+
+  garageCloseBtn?.addEventListener('click', (e) => {
+    e.stopPropagation()
+    activeDrawer = 'mode'
+    syncUI()
   }, { signal })
 
   controlsBtn.addEventListener('click', (e) => {
@@ -460,7 +778,7 @@ export function createMainMenu(root, {
   overlay.addEventListener('pointerdown', (e) => e.stopPropagation(), { signal })
   overlay.addEventListener('keydown', (e) => e.stopPropagation(), { signal })
   overlay.addEventListener('touchmove', (e) => {
-    const scrollable = e.target?.closest?.('.lobby-grid-list, .lobby-right-panel')
+    const scrollable = e.target?.closest?.('.lobby-grid-list, .lobby-right-panel, .garage-car-list')
     if (scrollable && scrollable.scrollHeight > scrollable.clientHeight) return
     e.preventDefault()
   }, { signal, passive: false })
@@ -481,12 +799,21 @@ export function createMainMenu(root, {
     isOpen() {
       return !overlay.hidden
     },
+    setGarage(nextGarage) {
+      garage = validateGarageLoadout(nextGarage)
+      selectedTyre = garage.tyre
+      syncUI()
+    },
+    getGarage() {
+      return { ...garage }
+    },
     setSelection(modeId, lapCount, aiCount = selectedAiCount, difficultyId = selectedDifficulty, tyreId = selectedTyre) {
       selectedMode = getGameMode(modeId).id
       selectedLaps = validateLapCount(lapCount)
       selectedAiCount = validateAiCount(aiCount)
       selectedDifficulty = validateDifficultyId(difficultyId)
       selectedTyre = validateTyreId(tyreId)
+      garage = validateGarageLoadout({ ...garage, tyre: selectedTyre })
       syncUI()
     },
     getSelection() {

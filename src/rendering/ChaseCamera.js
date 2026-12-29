@@ -28,13 +28,27 @@ export function createChaseCamera(camera, { qualityTier = 'medium' } = {}) {
   let roll = 0
   let shake = 0
   let shakePhase = 0
+  let crashCamTimer = 0
+  let crashCamDuration = 1.8
+  let crashCamOrbit = 0
   const damp = (rate, dt) => 1 - Math.exp(-rate * dt)
   return {
     applyQuality(tier) {
       preset = getQualityPreset(tier)
       if (!preset.cameraRoll) roll = 0
     },
-    snap() { yaw = null; roll = 0; shake = 0 },
+    snap() { yaw = null; roll = 0; shake = 0; crashCamTimer = 0; crashCamOrbit = 0 },
+    triggerCrashCam(durationSec = 1.8) {
+      const dur = Math.max(0.4, Math.min(4.0, Number(durationSec) || 1.8))
+      crashCamDuration = dur
+      crashCamTimer = dur
+      crashCamOrbit = 0
+      shake = 1.0
+    },
+    cancelCrashCam() {
+      crashCamTimer = 0
+      crashCamOrbit = 0
+    },
     addShake(intensity = 0.5) {
       const clamped = Math.max(0, Math.min(1, Number(intensity) || 0))
       if (clamped > shake) shake = clamped
@@ -57,11 +71,26 @@ export function createChaseCamera(camera, { qualityTier = 'medium' } = {}) {
       } else {
         shake = 0
       }
+      let extraDist = 0, extraY = 0, orbitYaw = 0
+      if (crashCamTimer > 0) {
+        crashCamTimer = Math.max(0, crashCamTimer - Math.max(0, dt))
+        const u = 1 - crashCamTimer / Math.max(0.01, crashCamDuration)
+        const envelope = Math.sin(Math.min(1, u) * Math.PI)
+        extraDist = 3.6 * envelope + 1.8 * Math.min(1, u * 3) * (crashCamTimer / Math.max(0.01, crashCamDuration))
+        extraY = 1.25 * envelope
+        crashCamOrbit += dt * 0.65
+        orbitYaw = crashCamOrbit * Math.min(1, u * 2.5)
+      }
       const s = Math.min(Math.max(0, kmh) / 300, 1)
-      const dist = (6.5 + s * 1.5) * Math.min(1.6, Math.max(1, 1 / Math.sqrt(camera.aspect))) // pull back in portrait
-      camera.position.set(p.x - Math.sin(yaw) * dist + sx, y + 2.35 + sy, p.z - Math.cos(yaw) * dist)
-      camera.lookAt(p.x + Math.sin(yaw) * 4, y + 0.65, p.z + Math.cos(yaw) * 4)
-      const targetRoll = computeCameraRoll(yawDelta, kmh, preset.cameraRoll)
+      const dist = (6.5 + s * 1.5 + extraDist) * Math.min(1.6, Math.max(1, 1 / Math.sqrt(camera.aspect))) // pull back in portrait
+      const camYaw = yaw + orbitYaw
+      camera.position.set(p.x - Math.sin(camYaw) * dist + sx, y + 2.35 + extraY + sy, p.z - Math.cos(camYaw) * dist)
+      if (crashCamTimer > 0) {
+        camera.lookAt(p.x, y + 0.55, p.z)
+      } else {
+        camera.lookAt(p.x + Math.sin(yaw) * 4, y + 0.65, p.z + Math.cos(yaw) * 4)
+      }
+      const targetRoll = crashCamTimer > 0 ? 0 : computeCameraRoll(yawDelta, kmh, preset.cameraRoll)
       roll += (targetRoll - roll) * damp(7, dt)
       if (Math.abs(roll) > 0.0005) camera.rotateZ(roll)
       const fov = computeSpeedFov(kmh, preset.speedFovWarp)

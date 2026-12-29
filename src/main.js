@@ -26,6 +26,14 @@ import { createInput, createKeyboardSource, createTouchSource } from './controls
 import { createGamepadSource } from './controls/createGamepad.js'
 import { loadControlSettings, saveControlSettings, resetControlSettings } from './controls/settings.js'
 import { createFormulaCar } from './vehicles/FormulaCar.js'
+import { CAR } from './vehicles/config.js'
+import {
+  loadGarageLoadout,
+  saveGarageLoadout,
+  applyGarageConfig,
+  resolveErsRegenMultiplier,
+  getCarSpec,
+} from './vehicles/carCatalog.js'
 import { createCarView } from './vehicles/FormulaCarView.js'
 import { createCircuitData } from './tracks/circuitData.js'
 import { createCircuitPhysics } from './tracks/circuitPhysics.js'
@@ -211,7 +219,11 @@ const skidmarks = createSkidmarks(scene, { maxQuads: 192 })
 const crashFx = createCrashFx(scene, { qualityTier: controlSettings.qualityTier })
 let records = loadRecords()
 let championship = loadChampionship()
+let garageLoadout = loadGarageLoadout()
 let currentTyre = loadTyreCompound()
+if (garageLoadout.tyre !== currentTyre) {
+  garageLoadout = saveGarageLoadout({ ...garageLoadout, tyre: currentTyre })
+}
 let currentMode = getGameMode(DEFAULT_MODE_ID)
 let currentLaps = DEFAULT_LAP_COUNT
 let currentAiCount = DEFAULT_AI_COUNT
@@ -229,7 +241,7 @@ const raceSession = createRaceSession(circuit.checkpoints, {
   trackLimitsEnabled: currentMode.id === MODE_IDS.GRAND_PRIX,
 })
 setBootStage('Spawning cars...')
-const car = createFormulaCar(world)
+const car = createFormulaCar(world, applyGarageConfig(CAR, garageLoadout))
 const START = [gridSlots[0].x, gridSlots[0].z, gridSlots[0].yaw]
 car.reset(...START)
 syncSunShadowTarget(START[0], START[2])
@@ -237,7 +249,12 @@ raceSession.seed(car.body.position.x, car.body.position.z)
 const view = createCarView(
   scene,
   car.cfg,
-  { ...gridSlots[0].livery, compound: currentTyre },
+  {
+    ...gridSlots[0].livery,
+    ...garageLoadout,
+    code: gridSlots[0].code,
+    compound: currentTyre,
+  },
   { qualityTier: controlSettings.qualityTier, teamCarIndex: gridSlots[0].teamCarIndex },
 )
 const playerDamage = createDamageState()
@@ -264,6 +281,9 @@ const getNearestCircuitRecovery = (px, pz) => {
   return { x: p.x, z: p.z, yaw: Math.atan2(p.tx, p.tz) }
 }
 let impactX = 0, impactY = 0, impactZ = 0, impactNx = 0, impactNy = 0.6, impactNz = 0
+let impactLocalSide = 0, impactLocalDirZ = 1
+const impactRelScratch = new Vec3(), impactRightScratch = new Vec3(), impactFwdScratch = new Vec3()
+const RIGHT_AXIS = new Vec3(-1, 0, 0)
 const readContactInfo = (body, e) => {
   const c = e?.contact
   if (c && c.bi && c.bj && c.ri && c.rj && c.ni) {
@@ -290,6 +310,11 @@ const readContactInfo = (body, e) => {
     impactNy = 0.7
     impactNz = 0
   }
+  impactRelScratch.set(impactX - body.position.x, 0, impactZ - body.position.z)
+  body.quaternion.vmult(RIGHT_AXIS, impactRightScratch)
+  body.quaternion.vmult(FWD_AXIS, impactFwdScratch)
+  impactLocalSide = impactRelScratch.dot(impactRightScratch)
+  impactLocalDirZ = impactRelScratch.dot(impactFwdScratch) >= 0 ? 1 : -1
 }
 
 const maxAiCount = Math.max(0, gridSlots.length - 1)
@@ -363,7 +388,9 @@ const ensureAiPool = (count) => {
       if (!hit.applied) return
       readContactInfo(aiCar.body, e)
       crashFx.emitImpact(impactX, impactY, impactZ, impactNx, impactNy, impactNz, hit.impactKind, Math.min(1, impactSpeed / 26))
+      aiView.triggerImpact(Math.min(1, impactSpeed / 20), impactLocalSide, impactLocalDirZ)
       if (hit.exploded) {
+        aiView.triggerExplosion()
         engineAudio.playExplosion?.(0.55)
       }
     })
@@ -392,7 +419,27 @@ const ensureAiCountCaches = (count) => {
   }
 }
 
+const syncPlayerMetaToStandings = () => {
+  const num = garageLoadout.number
+  const color = garageLoadout.primary
+  for (const tracker of standingsByAiCount.values()) {
+    tracker?.setEntryMeta?.('player', { number: num, color })
+  }
+}
+const applyPlayerGarage = (nextLoadout) => {
+  garageLoadout = saveGarageLoadout(nextLoadout)
+  currentTyre = saveTyreCompound(garageLoadout.tyre)
+  car.applyConfig(applyGarageConfig(CAR, garageLoadout))
+  applyTyreGrip(car.vehicle, car.cfg, playerTyre)
+  view.setLoadout({
+    ...garageLoadout,
+    bodyType: getCarSpec(garageLoadout.carId).bodyType,
+    code: gridSlots[0].code,
+  })
+  syncPlayerMetaToStandings()
+}
 if (activeAiCount > 0) ensureAiCountCaches(activeAiCount)
+syncPlayerMetaToStandings()
 const updateStandings = () => {
   const pState = raceSession.state
   if (activeAiCount === 0) {
@@ -547,6 +594,7 @@ const resetCarToStart = () => {
   car.reset(...START)
   prev.copy(car.body.position); prevQ.copy(car.body.quaternion)
   resetDamageState(playerDamage)
+  view.resetDamageVisuals()
   resetAeroState(playerAero)
   chase.snap()
 }
@@ -558,6 +606,7 @@ const resetAiGrid = () => {
     ai.prev.copy(ai.car.body.position)
     ai.prevQ.copy(ai.car.body.quaternion)
     resetDamageState(ai.damage)
+    ai.view.resetDamageVisuals()
     resetAeroState(ai.aero)
     resetErsState(ai.ers)
     if (ai.driver.cfg.difficulty !== currentDifficulty) {
@@ -616,9 +665,9 @@ const beginIntro = (mode) => {
     circuitName: CIRCUIT_DISPLAY_NAME,
     meta: `${currentLaps} ${currentLaps === 1 ? 'LAP' : 'LAPS'} · ${activeAiCount} AI · ${diffDef?.label || 'MEDIUM'}`,
     position: raceSession.state.positionLabel.split('/')[0] || 'P1',
-    number: playerSlot.number ?? 1,
+    number: garageLoadout.number ?? playerSlot.number ?? 1,
     code: playerSlot.code || 'APX',
-    color: toCssHex(playerSlot.livery?.primary),
+    color: toCssHex(garageLoadout.primary ?? playerSlot.livery?.primary),
   })
 }
 
@@ -640,6 +689,7 @@ const doRestart = () => {
   timingTower.reset()
   raceSession.restart(car.body.position.x, car.body.position.z)
   prevPhase = raceSession.state.phase
+  syncPlayerMetaToStandings()
   updateStandings()
   if (activeAiCount > 0) {
     beginIntro(INTRO_MODES.SHORT)
@@ -718,6 +768,7 @@ const startMode = (modeId, lapCount, aiCount = currentAiCount, difficultyId = cu
   })
   raceSession.restart(car.body.position.x, car.body.position.z)
   prevPhase = raceSession.state.phase
+  syncPlayerMetaToStandings()
   updateStandings()
   inMenu = false
   document.body.classList.remove('in-menu')
@@ -754,6 +805,7 @@ const mainMenu = createMainMenu(document.getElementById('main-menu-root'), {
   initialAiCount: currentAiCount,
   initialDifficulty: currentDifficulty,
   initialTyre: currentTyre,
+  initialGarage: garageLoadout,
   initialRecords: records,
   initialChampionship: championship,
   onPlay: startMode,
@@ -762,7 +814,12 @@ const mainMenu = createMainMenu(document.getElementById('main-menu-root'), {
   },
   onTyreChange(tyreId) {
     currentTyre = saveTyreCompound(validateTyreId(tyreId))
+    garageLoadout = saveGarageLoadout({ ...garageLoadout, tyre: currentTyre })
     view.setCompound(currentTyre)
+    resetPlayerTyre()
+  },
+  onGarageChange(nextLoadout) {
+    applyPlayerGarage(nextLoadout)
     resetPlayerTyre()
   },
   onResetChampionship() {
@@ -843,10 +900,10 @@ const onGlobalKeydown = (e) => {
 addEventListener('keydown', onGlobalKeydown)
 
 let input = controls.read()
-const GATED_INPUT = { throttle: 0, brake: 1, steer: 0, handbrake: false, overtake: false, reset: false, source: '' }
-const CRASH_CUT_INPUT = { throttle: 0, brake: 0.65, steer: 0, handbrake: false, overtake: false, reset: false, source: '' }
-const GATED_AI_INPUT = { throttle: 0, brake: 1, steer: 0, handbrake: 0, overtake: false, reset: false, source: 'ai' }
-const CRASH_CUT_AI_INPUT = { throttle: 0, brake: 0.65, steer: 0, handbrake: 0, overtake: false, reset: false, source: 'ai' }
+const GATED_INPUT = { throttle: 0, brake: 1, steer: 0, handbrake: false, overtake: false, reset: false, allowReverse: false, source: '' }
+const CRASH_CUT_INPUT = { throttle: 0, brake: 0.65, steer: 0, handbrake: false, overtake: false, reset: false, allowReverse: false, source: '' }
+const GATED_AI_INPUT = { throttle: 0, brake: 1, steer: 0, handbrake: 0, overtake: false, reset: false, allowReverse: false, source: 'ai' }
+const CRASH_CUT_AI_INPUT = { throttle: 0, brake: 0.65, steer: 0, handbrake: 0, overtake: false, reset: false, allowReverse: false, source: 'ai' }
 const FWD_AXIS = new Vec3(0, 0, 1)
 const playerFwd = new Vec3(0, 0, 1)
 const aiFwd = new Vec3()
@@ -856,7 +913,7 @@ const ersFwdScratch = new Vec3()
 const ersForceScratch = new Vec3()
 const playerEgoScratch = { x: 0, z: 0, fx: 0, fz: 1, speed: 0, steer: 0, yawRate: 0, exploded: false }
 const aiEgoScratch = { x: 0, z: 0, fx: 0, fz: 1, speed: 0, steer: 0, yawRate: 0, exploded: false }
-const ersInScratch = { wantOvertake: false, throttle: 0, brake: 0, speed: 0, racing: false, disabled: false }
+const ersInScratch = { wantOvertake: false, throttle: 0, brake: 0, speed: 0, racing: false, disabled: false, regenMult: 1 }
 const tyreInScratch = { speed: 0, brake: 0, steer: 0, offTrack: false, offLine: false, circuitLength: circuit.length, racing: false }
 const flagCtxScratch = {
   phase: 'countdown',
@@ -888,8 +945,10 @@ car.body.addEventListener('collide', (e) => {
   if (hit.applied) {
     readContactInfo(car.body, e)
     crashFx.emitImpact(impactX, impactY, impactZ, impactNx, impactNy, impactNz, hit.impactKind, Math.min(1, impactSpeed / 26))
+    view.triggerImpact(Math.min(1, impactSpeed / 20), impactLocalSide, impactLocalDirZ)
     if (hit.exploded) {
-      chase.addShake(1.0)
+      view.triggerExplosion()
+      chase.triggerCrashCam(1.85)
       overlays.triggerHitFlash(1.0)
       engineAudio.playExplosion?.(1.0)
       return
@@ -909,6 +968,7 @@ const stepper = createStepper(FIXED_STEP, (dt) => {
     const rec = getNearestCircuitRecovery(car.body.position.x, car.body.position.z)
     car.reset(rec.x, rec.z, rec.yaw)
     prev.copy(car.body.position); prevQ.copy(car.body.quaternion)
+    view.triggerRecoveryGhost(1.2)
     chase.snap()
     crashFx.clear()
   }
@@ -936,6 +996,7 @@ const stepper = createStepper(FIXED_STEP, (dt) => {
     ersInScratch.speed = car.state.speed
     ersInScratch.racing = true
     ersInScratch.disabled = playerDamage.stage === CRASH_STAGES.EXPLODED
+    ersInScratch.regenMult = resolveErsRegenMultiplier(garageLoadout)
     stepErsState(playerErs, ersInScratch, dt)
     applyErsBoost(car.body, playerErs, ersFwdScratch, ersForceScratch)
     const trackOffset = computeTrackOffset(circuit, car.body.position.x, car.body.position.z)
@@ -968,6 +1029,7 @@ const stepper = createStepper(FIXED_STEP, (dt) => {
         ai.car.reset(rec.x, rec.z, rec.yaw)
         ai.prev.copy(ai.car.body.position)
         ai.prevQ.copy(ai.car.body.quaternion)
+        ai.view.triggerRecoveryGhost(1.2)
         ai.tracker.seed(ai.car.body.position.x, ai.car.body.position.z)
       }
       let aiInput = GATED_AI_INPUT
@@ -1012,6 +1074,7 @@ const stepper = createStepper(FIXED_STEP, (dt) => {
         ersInScratch.speed = ai.car.state.speed
         ersInScratch.racing = true
         ersInScratch.disabled = false
+        ersInScratch.regenMult = 1
         stepErsState(ai.ers, ersInScratch, dt)
       } else {
         resetAeroState(ai.aero)
@@ -1100,6 +1163,7 @@ startLoop(renderer, (dt) => {
   if (!inMenu && !broadcastIntro.active && phase === RACE_PHASES.RUNNING && input.reset) {
     crashFx.clear()
     resetCarToStart()
+    view.triggerRecoveryGhost(1.2)
     playerTyre.lockupTimer = 0
     playerTyre.vibration = 0
     raceSession.resetCurrentLap(car.body.position.x, car.body.position.z)

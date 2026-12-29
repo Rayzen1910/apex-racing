@@ -70,7 +70,12 @@ export function createHud(root) {
   return {
     debug: el.debug,
     update(s, source, raceState = null, maxRpm = 12500, damageState = null, ersState = null, aeroState = null, tyreState = null) {
-      set('speed', Math.round(s.kmh)); set('gear', s.gear); set('rpm', Math.round(s.rpm / 50) * 50)
+      const isRev = Boolean(s.reversing || s.gear === 0)
+      set('speed', Math.round(s.kmh)); set('gear', isRev ? 'R' : s.gear); set('rpm', Math.round(s.rpm / 50) * 50)
+      if (shown._rev !== isRev) {
+        shown._rev = isRev
+        el.gear.classList.toggle('is-reverse', isRev)
+      }
       const rpmPct = Math.round(Math.max(0, Math.min(1, s.rpm / (maxRpm || 12500))) * 50) * 2
       if (shown._rpmPct !== rpmPct) {
         shown._rpmPct = rpmPct

@@ -29,7 +29,13 @@ function rig() {
 test('keyboard accelerate and brake', () => {
   const r = rig(); r.down('KeyW'); r.run(4)
   const top = r.car.state.kmh; assert.ok(top > 100)
-  r.up('KeyW'); r.down('ArrowDown'); r.run(5); assert.ok(r.car.state.kmh < 2)
+  r.up('KeyW'); r.down('ArrowDown')
+  let stopped = false
+  for (let i = 0; i < Math.round(5 / FIXED_STEP); i++) {
+    r.run(FIXED_STEP)
+    if (r.car.state.kmh < 2) { stopped = true; break }
+  }
+  assert.ok(stopped, 'brake brings car to standstill')
 })
 test('keyboard steers both ways and progressively', () => {
   for (const [code, sign] of [['KeyA', 1], ['ArrowRight', -1]]) {
@@ -48,7 +54,13 @@ test('joystick analog steering and neutral on release', () => {
 })
 test('mobile throttle, brake, release', () => {
   const r = rig(); r.touch.press('throttle', 1); r.run(3); assert.ok(r.car.state.kmh > 80)
-  r.touch.release('throttle', 1); r.touch.press('brake', 2); r.run(4); assert.ok(r.car.state.kmh < 2)
+  r.touch.release('throttle', 1); r.touch.press('brake', 2)
+  let stopped = false
+  for (let i = 0; i < Math.round(4 / FIXED_STEP); i++) {
+    r.run(FIXED_STEP)
+    if (r.car.state.kmh < 2) { stopped = true; break }
+  }
+  assert.ok(stopped, 'mobile brake brings car to standstill')
   r.touch.release('brake', 2); r.run(0.5); assert.equal(r.car.state.brake, 0)
 })
 test('simultaneous and switching inputs', () => {

@@ -156,11 +156,26 @@ export function createStandingsTracker(circuit, racers) {
     playerPositionLabel = `P1/${count}`
   }
 
+  function setEntryMeta(id, patch = {}) {
+    for (let i = 0; i < count; i++) {
+      const e = entries[i]
+      if (e.id !== id) continue
+      if (patch.number !== undefined && Number.isFinite(Number(patch.number))) {
+        e.number = Math.max(1, Math.min(99, Math.round(Number(patch.number))))
+      }
+      if (patch.color !== undefined) e.color = toCssHex(patch.color, e.color)
+      if (patch.code !== undefined) e.code = resolveCode({ code: patch.code, name: e.name })
+      return true
+    }
+    return false
+  }
+
   return {
     entries,
     sorted,
     update,
     reset,
+    setEntryMeta,
     get playerPosition() { return playerPosition },
     get playerPositionLabel() { return playerPositionLabel },
   }

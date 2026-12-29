@@ -12,6 +12,14 @@ import {
   applyCollisionDamage,
   stepDamageState,
 } from '../src/effects/crashFx.js'
+import {
+  createBodyDamageRig,
+  triggerBodyImpact,
+  triggerBodyExplode,
+  triggerGhostRecovery,
+  resetBodyDamageRig,
+  stepBodyDamageRig,
+} from '../src/vehicles/FormulaCarView.js'
 
 test('spawn-settle immunity and tiny bumps never trigger damage or smoke', () => {
   const s = createDamageState()
@@ -128,4 +136,62 @@ test('threshold mapping and quality-tier particle budgets scale safely for mobil
   assert.ok(low.maxFlames < med.maxFlames && med.maxFlames < high.maxFlames && high.maxFlames < ultra.maxFlames)
   assert.ok(low.maxDebris < med.maxDebris && med.maxDebris < high.maxDebris && high.maxDebris < ultra.maxDebris)
   assert.deepEqual(getCrashFxBudget('unknown'), CRASH_FX_BUDGETS.medium)
+})
+
+test('car body visual damage rig progresses recoil -> bent/wobble -> scorch/detach -> exploded -> ghost -> clean reset', () => {
+  const rig = createBodyDamageRig()
+
+  // Light/medium recoil settles smoothly within ~0.35s.
+  triggerBodyImpact(rig, 0.75, 1, 1)
+  let peakRecoil = 0
+  for (let i = 0; i < 60; i++) {
+    stepBodyDamageRig(rig, CRASH_STAGES.HEALTHY, 1 / 60)
+    peakRecoil = Math.max(peakRecoil, Math.abs(rig.recoilPitch), Math.abs(rig.recoilRoll))
+  }
+  assert.ok(peakRecoil > 0.03, `expected recoil peak > 0.03, got ${peakRecoil}`)
+  assert.ok(Math.abs(rig.recoilPitch) < 0.01 && Math.abs(rig.recoilRoll) < 0.01, 'recoil must settle cleanly')
+
+  // Heavy damage (smoke): bent wing/splitter + subtle front wheel camber/wobble.
+  for (let i = 0; i < 30; i++) stepBodyDamageRig(rig, CRASH_STAGES.SMOKE, 1 / 60)
+  assert.ok(rig.bentAngle > 0.08, `expected bentAngle > 0.08, got ${rig.bentAngle}`)
+  assert.ok(rig.wheelCamber > 0.05, `expected wheelCamber > 0.05, got ${rig.wheelCamber}`)
+  assert.equal(rig.detached, false)
+
+  // Critical damage (fire): scorch darkening + one-shot wing/panel detach.
+  const firstDetach = stepBodyDamageRig(rig, CRASH_STAGES.FIRE, 1 / 60)
+  assert.equal(firstDetach, true)
+  assert.equal(rig.detached, true)
+  assert.equal(rig.detachActive, true)
+  rig.detachY = 0.6
+  rig.detachVy = 3.0
+  for (let i = 0; i < 30; i++) {
+    assert.equal(stepBodyDamageRig(rig, CRASH_STAGES.FIRE, 1 / 60), false, 'detach must trigger only once')
+  }
+  assert.ok(rig.scorchAmount > 0.4, `expected scorch darkening, got ${rig.scorchAmount}`)
+  assert.ok(rig.detachY >= 0.12, 'detached part must bounce on asphalt floor')
+
+  // Extreme crash (exploded): visual body hop/tilt active.
+  triggerBodyExplode(rig)
+  assert.ok(rig.explodeHopY > 0.2)
+  assert.ok(Math.abs(rig.explodeTiltZ) > 0.1)
+
+  // Ghost recovery restores intact body and blinks for ~1.2s before turning opaque.
+  triggerGhostRecovery(rig, 1.2)
+  assert.equal(rig.detached, false)
+  assert.equal(rig.scorchAmount, 0)
+  assert.equal(rig.bentAngle, 0)
+  assert.ok(rig.ghostTimer > 1.0 && rig.ghostOpacity < 1.0)
+  for (let i = 0; i < 90; i++) stepBodyDamageRig(rig, CRASH_STAGES.HEALTHY, 1 / 60)
+  assert.equal(rig.ghostTimer, 0)
+  assert.equal(rig.ghostOpacity, 1.0)
+
+  // Manual reset clears everything immediately.
+  triggerBodyImpact(rig, 0.9, -1, -1)
+  triggerBodyExplode(rig)
+  resetBodyDamageRig(rig)
+  assert.equal(rig.stage, CRASH_STAGES.HEALTHY)
+  assert.equal(rig.scorchAmount, 0)
+  assert.equal(rig.explodeHopY, 0)
+  assert.equal(rig.detached, false)
+  assert.equal(rig.ghostOpacity, 1.0)
 })

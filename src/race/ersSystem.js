@@ -88,10 +88,11 @@ export function stepErsState(state, input = {}, dt = 0, cfg = ERS_CONFIG) {
   state.boostForce = 0
 
   let regenRate = 0
+  const regenMult = Number.isFinite(input.regenMult) && input.regenMult > 0 ? clamp(input.regenMult, 0.5, 2.5) : 1
   if (brake > 0.12 && speed >= cfg.minRegenSpeedMs) {
-    regenRate = brake * cfg.brakeRegenPerSec * clamp(speed / 45.0, 0.35, 1.0)
+    regenRate = brake * cfg.brakeRegenPerSec * clamp(speed / 45.0, 0.35, 1.0) * regenMult
   } else if (throttle < 0.08 && brake <= 0.12 && speed >= cfg.minLiftSpeedMs) {
-    regenRate = cfg.liftRegenPerSec * clamp(speed / 55.0, 0.4, 1.0)
+    regenRate = cfg.liftRegenPerSec * clamp(speed / 55.0, 0.4, 1.0) * regenMult
   }
 
   if (regenRate > 0 && state.charge < cfg.maxCharge) {
