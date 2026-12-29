@@ -461,3 +461,107 @@ test('aiDriver completes clean full laps at hard and world_championship without 
   assert.ok(wc.lapTime < hard.lapTime, `expected WC (${wc.lapTime.toFixed(2)}s) faster than hard (${hard.lapTime.toFixed(2)}s)`)
   assert.ok(wc.topKmh > hard.topKmh, `expected WC top (${wc.topKmh.toFixed(1)}) faster than hard (${hard.topKmh.toFixed(1)})`)
 })
+
+test('aiDriver scales closing braking by speed and picks open lane instead of ramming at hard/world_championship', () => {
+  const p = circuit.points[2]
+  const yaw = Math.atan2(p.tx, p.tz)
+
+  for (const [difficulty, speed] of [
+    [DIFFICULTY_IDS.HARD, 68],
+    [DIFFICULTY_IDS.WORLD_CHAMPIONSHIP, 82],
+  ]) {
+    // Slower rival 15m directly ahead with open lanes on both sides -> AI lifts/brakes & steers out.
+    const slowAhead = [{ x: p.x + p.tx * 15, z: p.z + p.tz * 15, vx: p.tx * 28, vz: p.tz * 28, speed: 28 }]
+    const dOpen = createAiDriver(circuit, { preferredLineOffset: 0, difficulty, launchHoldDuration: 0 })
+    const outOpen = dOpen.update({ x: p.x, z: p.z, yaw, speed }, slowAhead, 1 / 60)
+    assert.ok(outOpen.brake > 0, `${difficulty}: expected progressive brake closing on slow rival 15m ahead, got ${outOpen.brake}`)
+    assert.ok(outOpen.throttle < 0.88, `${difficulty}: expected throttle lift below 0.88, got ${outOpen.throttle}`)
+
+    // Boxed in: slow rival 18m ahead AND cars occupying left & right lanes -> strong lift & progressive brake.
+    const boxedRivals = [
+      { x: p.x + p.tx * 18, z: p.z + p.tz * 18, vx: p.tx * 30, vz: p.tz * 30, speed: 30 },
+      { x: p.x + p.tx * 14 + p.nx * 3.5, z: p.z + p.tz * 14 + p.nz * 3.5, vx: p.tx * 30, vz: p.tz * 30, speed: 30 },
+      { x: p.x + p.tx * 14 - p.nx * 3.5, z: p.z + p.tz * 14 - p.nz * 3.5, vx: p.tx * 30, vz: p.tz * 30, speed: 30 },
+    ]
+    const dBoxed = createAiDriver(circuit, { preferredLineOffset: 0, difficulty, launchHoldDuration: 0 })
+    const outBoxed = dBoxed.update({ x: p.x, z: p.z, yaw, speed }, boxedRivals, 1 / 60)
+    assert.ok(outBoxed.brake > 0, `${difficulty}: boxed-in AI must brake at 18m, got ${outBoxed.brake}`)
+    assert.ok(outBoxed.throttle < 0.75, `${difficulty}: boxed-in AI must lift throttle, got ${outBoxed.throttle}`)
+    const outBoxedCloser = createAiDriver(circuit, { preferredLineOffset: 0, difficulty, launchHoldDuration: 0 }).update(
+      { x: p.x, z: p.z, yaw, speed },
+      [
+        { x: p.x + p.tx * 8, z: p.z + p.tz * 8, vx: p.tx * 30, vz: p.tz * 30, speed: 30 },
+        { x: p.x + p.tx * 6 + p.nx * 3.5, z: p.z + p.tz * 6 + p.nz * 3.5, vx: p.tx * 30, vz: p.tz * 30, speed: 30 },
+        { x: p.x + p.tx * 6 - p.nx * 3.5, z: p.z + p.tz * 6 - p.nz * 3.5, vx: p.tx * 30, vz: p.tz * 30, speed: 30 },
+      ],
+      1 / 60
+    )
+    assert.ok(outBoxedCloser.brake > outBoxed.brake, `${difficulty}: closer boxed-in rival must brake harder`)
+    assert.equal(outBoxedCloser.throttle, 0, `${difficulty}: very close boxed-in rival must cut throttle to 0`)
+  }
+
+  // Open-lane selection: right side blocked by another car -> pick left; left blocked -> pick right.
+  const rightOccupied = [
+    { x: p.x + p.tx * 12, z: p.z + p.tz * 12, speed: 30 },
+    { x: p.x + p.tx * 11 + p.nx * 3.8, z: p.z + p.tz * 11 + p.nz * 3.8, speed: 30 },
+  ]
+  const leftOccupied = [
+    { x: p.x + p.tx * 12, z: p.z + p.tz * 12, speed: 30 },
+    { x: p.x + p.tx * 11 - p.nx * 3.8, z: p.z + p.tz * 11 - p.nz * 3.8, speed: 30 },
+  ]
+  const dPickLeft = createAiDriver(circuit, { preferredLineOffset: 0, difficulty: DIFFICULTY_IDS.HARD, launchHoldDuration: 0 })
+  const dPickRight = createAiDriver(circuit, { preferredLineOffset: 0, difficulty: DIFFICULTY_IDS.HARD, launchHoldDuration: 0 })
+  let steerLeft, steerRight
+  for (let i = 0; i < 40; i++) {
+    steerLeft = dPickLeft.update({ x: p.x, z: p.z, yaw, speed: 55 }, rightOccupied, 1 / 60).steer
+    steerRight = dPickRight.update({ x: p.x, z: p.z, yaw, speed: 55 }, leftOccupied, 1 / 60).steer
+  }
+  assert.ok(steerLeft < -0.02, `expected left pass when right lane occupied, got ${steerLeft}`)
+  assert.ok(steerRight > 0.02, `expected right pass when left lane occupied, got ${steerRight}`)
+
+  // Near right wall: right maxSafeOffset space is tight -> pick wider left side.
+  const nearRightWall = [{ x: p.x + p.tx * 12 + p.nx * 4.0, z: p.z + p.tz * 12 + p.nz * 4.0, speed: 30 }]
+  const dWall = createAiDriver(circuit, { preferredLineOffset: 3.8, difficulty: DIFFICULTY_IDS.WORLD_CHAMPIONSHIP, launchHoldDuration: 0 })
+  let wallSteer
+  for (let i = 0; i < 40; i++) {
+    wallSteer = dWall.update({ x: p.x + p.nx * 3.8, z: p.z + p.nz * 3.8, yaw, speed: 65 }, nearRightWall, 1 / 60).steer
+  }
+  assert.ok(wallSteer < -0.02, `expected AI to choose wider left lane instead of squeezing right wall, got ${wallSteer}`)
+})
+
+test('aiDriver respects expanded sideBySideBlock envelope (-5.5 < ahead <= 4.5, lateral >= 3.4m)', () => {
+  // Pick a straight spline sample so curve bias doesn't mask side-by-side steering checks.
+  const n = circuit.points.length
+  let straightIdx = 0
+  let bestAbs = Infinity
+  for (let i = 0; i < n; i++) {
+    const p0 = circuit.points[i]
+    const p1 = circuit.points[(i + 3) % n]
+    const dtx = Math.abs(p1.tx - p0.tx) + Math.abs(p1.tz - p0.tz)
+    if (dtx < bestAbs) {
+      bestAbs = dtx
+      straightIdx = i
+    }
+  }
+  const p = circuit.points[straightIdx]
+  const yaw = Math.atan2(p.tx, p.tz)
+
+  // Rival rear-quarter behind on right (ahead = -4.5m, right = +3.1m) must block steering right.
+  const rearQuarterRight = [{ x: p.x - p.tx * 4.5 + p.nx * 3.1, z: p.z - p.tz * 4.5 + p.nz * 3.1 }]
+  // Rival overlapping front-left (ahead = +3.8m, left = -3.1m) must block steering left.
+  const frontQuarterLeft = [{ x: p.x + p.tx * 3.8 - p.nx * 3.1, z: p.z + p.tz * 3.8 - p.nz * 3.1 }]
+
+  const dBaseRight = createAiDriver(circuit, { preferredLineOffset: 2.5, launchHoldDuration: 0 })
+  const dBaseLeft = createAiDriver(circuit, { preferredLineOffset: -2.5, launchHoldDuration: 0 })
+  const dAvoidRight = createAiDriver(circuit, { preferredLineOffset: 2.5, launchHoldDuration: 0 })
+  const dAvoidLeft = createAiDriver(circuit, { preferredLineOffset: -2.5, launchHoldDuration: 0 })
+  let baseRight, baseLeft, outRight, outLeft
+  for (let i = 0; i < 30; i++) {
+    baseRight = dBaseRight.update({ x: p.x, z: p.z, yaw, speed: 45 }, [], 1 / 60)
+    baseLeft = dBaseLeft.update({ x: p.x, z: p.z, yaw, speed: 45 }, [], 1 / 60)
+    outRight = dAvoidRight.update({ x: p.x, z: p.z, yaw, speed: 45 }, rearQuarterRight, 1 / 60)
+    outLeft = dAvoidLeft.update({ x: p.x, z: p.z, yaw, speed: 45 }, frontQuarterLeft, 1 / 60)
+  }
+  assert.ok(outRight.steer < 0 && outRight.steer < baseRight.steer - 0.1, `must steer left away from rear-quarter right rival, got ${outRight.steer} (base ${baseRight.steer})`)
+  assert.ok(outLeft.steer > 0 && outLeft.steer > baseLeft.steer + 0.1, `must steer right away from front-quarter left rival, got ${outLeft.steer} (base ${baseLeft.steer})`)
+})

@@ -40,13 +40,14 @@ export function createHud(root) {
       <div id="src"></div>
     </div>
   </div>
+  <div id="damage-pill" hidden role="status" aria-live="polite"></div>
   <pre id="debug"></pre><div id="help">W/↑ throttle, S/↓ brake, A D/← → steer, Space handbrake, R reset, P/Esc pause, H debug</div>`
   const el = {}
   for (const id of [
     'dash', 'mode-label', 'pos-label', 'lapvalid',
     'speed', 'gear', 'rpm', 'rpm-fill', 'thr', 'thr-bar', 'brk', 'brk-bar', 'str',
     'lap', 'lap-total', 'cp', 'laptime', 'bestlap', 'totaltime',
-    'src', 'debug',
+    'src', 'damage-pill', 'debug',
   ]) el[id] = root.querySelector('#' + id)
   const onKey = (e) => { if (e.code === 'KeyH') el.debug.hidden = !el.debug.hidden }
   addEventListener('keydown', onKey)
@@ -54,7 +55,7 @@ export function createHud(root) {
   const set = (id, v, prop = 'textContent') => { if (shown[id] !== v) el[id][prop] = shown[id] = v }
   return {
     debug: el.debug,
-    update(s, source, raceState = null, maxRpm = 12500) {
+    update(s, source, raceState = null, maxRpm = 12500, damageState = null) {
       set('speed', Math.round(s.kmh)); set('gear', s.gear); set('rpm', Math.round(s.rpm / 50) * 50)
       const rpmPct = Math.round(Math.max(0, Math.min(1, s.rpm / (maxRpm || 12500))) * 50) * 2
       if (shown._rpmPct !== rpmPct) {
@@ -92,6 +93,31 @@ export function createHud(root) {
         const cls = validLabel === 'VALID' ? 'valid' : 'invalid'
         if (shown._validCls !== cls) {
           el.lapvalid.className = shown._validCls = cls
+        }
+      }
+      const dmgStage = damageState?.stage || 'healthy'
+      let dmgText = ''
+      let dmgCls = ''
+      if (dmgStage === 'exploded') {
+        dmgText = 'CRASHED - RECOVERING'
+        dmgCls = 'is-exploded'
+      } else if (dmgStage === 'fire') {
+        dmgText = 'CRITICAL DAMAGE · FIRE'
+        dmgCls = 'is-fire'
+      }
+      const dmgHidden = dmgText === ''
+      if (shown._dmgHidden !== dmgHidden) {
+        shown._dmgHidden = dmgHidden
+        el['damage-pill'].hidden = dmgHidden
+      }
+      if (!dmgHidden) {
+        if (shown._dmgText !== dmgText) {
+          shown._dmgText = dmgText
+          el['damage-pill'].textContent = dmgText
+        }
+        if (shown._dmgCls !== dmgCls) {
+          shown._dmgCls = dmgCls
+          el['damage-pill'].className = dmgCls
         }
       }
     },

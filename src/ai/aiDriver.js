@@ -317,7 +317,7 @@ export function createAiDriver(circuit, overrides = {}) {
     const rightZ = fwdX
 
     // Fade preferred line offset toward centerline on tight corners when clear to prevent wide exits.
-    const maxAvoid = Math.min(cfg.avoidOffset, maxSafeOffset)
+    const maxAvoid = Math.min(Math.max(cfg.avoidOffset, 3.5), maxSafeOffset)
     const inLaunchHold = raceTime < cfg.launchHoldDuration
     const kNear = curvature[idx]
     const kAhead = curvature[(idx + 2) % n]
@@ -326,11 +326,29 @@ export function createAiDriver(circuit, overrides = {}) {
     let desiredOffset = cfg.preferredLineOffset * cornerFade
     let blockBrake = 0
     let blockThrottleCap = 1
+
     if (rivals && rivals.length > 0) {
-      let nearestAhead = cfg.avoidRange
-      let avoidDir = 0
-      let sideBySideBlock = 0
-      const blockSpan = Math.max(0.5, cfg.blockRange - 0.5)
+      const tp0 = pts[idx]
+      const aiLatOnTrack = (x - tp0.x) * tp0.nx + (z - tp0.z) * tp0.nz
+      const sideAheadMin = -5.5
+      const sideAheadMax = 4.5
+      const sideLatBuffer = 3.4
+      const passClearance = 3.6
+      const minPassSpace = 3.2
+      const dynBlockRange = Math.min(24, Math.max(cfg.blockRange, 8.5 + Math.max(0, speed) * 0.22))
+      const dynAvoidRange = Math.max(cfg.avoidRange, dynBlockRange + 4.0)
+      const baseBlockSpan = Math.max(0.5, cfg.blockRange - 0.5)
+      const dynBlockSpan = Math.max(1.0, dynBlockRange - 0.5)
+
+      let blockLeft = false
+      let blockRight = false
+      let leadIdx = -1
+      let leadAhead = dynAvoidRange
+      let leadLat = 0
+      let leadInPath = false
+
+      // Pass 1: build side-by-side safety envelope and identify closest car to overtake.
+      // Prioritize cars directly in our nose corridor ahead of off-line cars in adjacent lanes.
       for (let i = 0; i < rivals.length; i++) {
         const r = rivals[i]
         const rx = r.x - x
@@ -339,34 +357,155 @@ export function createAiDriver(circuit, overrides = {}) {
         const lat = rx * rightX + rz * rightZ
         const absLat = Math.abs(lat)
 
-        if (ahead > -3.5 && ahead < cfg.avoidRange && absLat < cfg.avoidLatThreshold) {
-          if (ahead <= 1.5) {
-            // Side-by-side rival: record occupied side so AI never steers into it.
-            sideBySideBlock = lat >= 0 ? 1 : -1
-          } else if (ahead < nearestAhead && (!inLaunchHold || ahead <= 12.0)) {
-            nearestAhead = ahead
-            avoidDir = lat >= 0 ? -1 : 1
+        if (ahead > sideAheadMin && ahead <= sideAheadMax && absLat < sideLatBuffer) {
+          if (ahead <= 1.5 || absLat >= 1.8) {
+            if (lat >= 0) blockRight = true
+            else blockLeft = true
           }
         }
 
-        // Progressive close-range blocking lift / braking; prefer lane changes farther out.
-        if (ahead > 0.5 && ahead < cfg.blockRange && absLat < cfg.blockLatThreshold) {
-          const t = clamp((cfg.blockRange - ahead) / blockSpan, 0, 1)
-          const bt = t > 0.25 ? (t - 0.25) / 0.75 : 0
-          const b = bt * bt * 0.9
-          if (b > blockBrake) blockBrake = b
-          const cap = t > 0.7 ? 0 : 1 - t * (1 - cfg.blockThrottleCap)
-          if (cap < blockThrottleCap) blockThrottleCap = cap
+        if (
+          ahead > 1.5 &&
+          ahead < dynAvoidRange &&
+          absLat < cfg.avoidLatThreshold &&
+          (!inLaunchHold || ahead <= 12.0)
+        ) {
+          const inPath = absLat < cfg.blockLatThreshold
+          const beats = leadIdx < 0
+            || (inPath && !leadInPath)
+            || (inPath === leadInPath && ahead < leadAhead)
+          if (beats) {
+            leadAhead = ahead
+            leadIdx = i
+            leadInPath = inPath
+            leadLat = (r.x - tp0.x) * tp0.nx + (r.z - tp0.z) * tp0.nz
+          }
         }
       }
 
-      if (avoidDir !== 0 && avoidDir !== sideBySideBlock) {
-        desiredOffset = avoidDir * maxAvoid
-      } else if (sideBySideBlock !== 0) {
-        // Hold clear of alongside rival; never pinch sideways toward it.
-        const push = -sideBySideBlock * maxAvoid
-        if (sideBySideBlock > 0 && desiredOffset > push) desiredOffset = inLaunchHold ? Math.min(desiredOffset, currentOffset) : push
-        else if (sideBySideBlock < 0 && desiredOffset < push) desiredOffset = inLaunchHold ? Math.max(desiredOffset, currentOffset) : push
+      // Pass 2: evaluate open passing lanes on left and right sides around the lead car.
+      let boxedIn = false
+      if (leadIdx >= 0) {
+        let rightSpace = maxSafeOffset - leadLat
+        let leftSpace = leadLat + maxSafeOffset
+        let rightBlocked = blockRight
+        let leftBlocked = blockLeft
+        const rightTarget = clamp(leadLat + Math.max(passClearance, maxAvoid * 0.9), -maxSafeOffset, maxSafeOffset)
+        const leftTarget = clamp(leadLat - Math.max(passClearance, maxAvoid * 0.9), -maxSafeOffset, maxSafeOffset)
+        const laneCheckAheadMax = Math.min(dynAvoidRange, leadAhead + 6.0)
+
+        for (let i = 0; i < rivals.length; i++) {
+          if (i === leadIdx) continue
+          const r = rivals[i]
+          const rx = r.x - x
+          const rz = r.z - z
+          const ahead = rx * fwdX + rz * fwdZ
+          if (ahead <= sideAheadMin || ahead >= laneCheckAheadMax) continue
+          const rLat = (r.x - tp0.x) * tp0.nx + (r.z - tp0.z) * tp0.nz
+          const relLat = rLat - leadLat
+
+          if (relLat > -0.6) {
+            const avail = Math.max(0, rLat - leadLat - passClearance * 0.5)
+            if (avail < rightSpace) rightSpace = avail
+            if (Math.abs(rLat - rightTarget) < 3.0 || (relLat > 0.2 && relLat < 3.4)) rightBlocked = true
+          }
+          if (relLat < 0.6) {
+            const avail = Math.max(0, leadLat - rLat - passClearance * 0.5)
+            if (avail < leftSpace) leftSpace = avail
+            if (Math.abs(rLat - leftTarget) < 3.0 || (relLat < -0.2 && relLat > -3.4)) leftBlocked = true
+          }
+        }
+
+        const rightViable = !rightBlocked && rightSpace >= minPassSpace
+        const leftViable = !leftBlocked && leftSpace >= minPassSpace
+
+        if (rightViable && leftViable) {
+          if (Math.abs(rightSpace - leftSpace) <= 0.4) {
+            desiredOffset = Math.abs(rightTarget - currentOffset) <= Math.abs(leftTarget - currentOffset)
+              ? rightTarget
+              : leftTarget
+          } else {
+            desiredOffset = rightSpace > leftSpace ? rightTarget : leftTarget
+          }
+        } else if (rightViable) {
+          desiredOffset = rightTarget
+        } else if (leftViable) {
+          desiredOffset = leftTarget
+        } else {
+          boxedIn = true
+          if (blockRight && !blockLeft) {
+            desiredOffset = clamp(Math.min(currentOffset, aiLatOnTrack - 0.5), -maxSafeOffset, maxSafeOffset)
+          } else if (blockLeft && !blockRight) {
+            desiredOffset = clamp(Math.max(currentOffset, aiLatOnTrack + 0.5), -maxSafeOffset, maxSafeOffset)
+          } else {
+            // No viable passing lane: hold current track line instead of darting into a car.
+            desiredOffset = clamp(aiLatOnTrack, -maxSafeOffset, maxSafeOffset)
+          }
+        }
+      } else if (blockRight && !blockLeft) {
+        // Hold clear of right-side rival; never squeeze toward it mid-corner.
+        const safeLeft = clamp(Math.min(currentOffset, aiLatOnTrack, -maxAvoid), -maxSafeOffset, maxSafeOffset)
+        desiredOffset = inLaunchHold ? Math.min(desiredOffset, currentOffset, aiLatOnTrack) : Math.min(desiredOffset, safeLeft)
+      } else if (blockLeft && !blockRight) {
+        // Hold clear of left-side rival; never squeeze toward it mid-corner.
+        const safeRight = clamp(Math.max(currentOffset, aiLatOnTrack, maxAvoid), -maxSafeOffset, maxSafeOffset)
+        desiredOffset = inLaunchHold ? Math.max(desiredOffset, currentOffset, aiLatOnTrack) : Math.max(desiredOffset, safeRight)
+      } else if (blockLeft && blockRight) {
+        // Sandwiched between cars on both sides: hold current track line steady.
+        desiredOffset = clamp(aiLatOnTrack, -maxSafeOffset, maxSafeOffset)
+      }
+
+      if (blockRight || blockLeft) {
+        // Move clear of side-by-side cars decisively without pinching across their nose.
+        desiredOffset = clamp(desiredOffset, -maxSafeOffset, maxSafeOffset)
+        const reactBlend = Math.min(1, dt * cfg.offsetBlendRate * 3.0)
+        currentOffset += (desiredOffset - currentOffset) * reactBlend
+      }
+
+      // Pass 3: speed-proportional closing awareness and progressive lift/braking.
+      for (let i = 0; i < rivals.length; i++) {
+        const r = rivals[i]
+        const rx = r.x - x
+        const rz = r.z - z
+        const ahead = rx * fwdX + rz * fwdZ
+        const lat = rx * rightX + rz * rightZ
+        const absLat = Math.abs(lat)
+        if (ahead <= 0.5 || absLat >= cfg.blockLatThreshold) continue
+
+        const hasVel = Number.isFinite(r.vx) && Number.isFinite(r.vz)
+        const hasSpeed = Number.isFinite(r.speed)
+        const rivalFwdSpeed = hasVel ? (r.vx * fwdX + r.vz * fwdZ) : (hasSpeed ? r.speed : NaN)
+        const closingKnown = Number.isFinite(rivalFwdSpeed)
+        const closingSpeed = closingKnown ? (speed - rivalFwdSpeed) : speed
+
+        // Use full speed-scaled window when boxed in, high-speed, or actively closing fast;
+        // preserve clean passing throttle at moderate speed when an open lane is clear.
+        const useDynRange = boxedIn
+          || ahead < cfg.blockRange
+          || (closingKnown && closingSpeed > 1.0)
+          || (!closingKnown && speed > 45)
+        if (!useDynRange) continue
+
+        const activeRange = (boxedIn || (closingKnown && closingSpeed > 1.0) || (!closingKnown && speed > 45))
+          ? dynBlockRange
+          : cfg.blockRange
+        if (ahead >= activeRange) continue
+
+        const span = activeRange === dynBlockRange ? dynBlockSpan : baseBlockSpan
+        const t = clamp((activeRange - ahead) / span, 0, 1)
+        const closeScale = closingKnown
+          ? (ahead <= 6.5 ? clamp(Math.max(0.55, closingSpeed / 20), 0.55, 1.35) : clamp(closingSpeed / 20, 0.25, 1.35))
+          : (boxedIn || speed > 45 ? 1.1 : 1.0)
+
+        const bt = t > 0.18 ? (t - 0.18) / 0.82 : 0
+        const b = clamp(bt * bt * 0.95 * closeScale, 0, 1)
+        if (b > blockBrake) blockBrake = b
+
+        const capBase = boxedIn ? Math.min(cfg.blockThrottleCap, 0.5) : cfg.blockThrottleCap
+        const cap = (t > 0.72 || (boxedIn && t > 0.52) || (closingKnown && closingSpeed > 12 && t > 0.45))
+          ? 0
+          : clamp(1 - t * (1 - capBase) * Math.min(1.25, closeScale), 0, 1)
+        if (cap < blockThrottleCap) blockThrottleCap = cap
       }
     }
     desiredOffset = clamp(desiredOffset, -maxSafeOffset, maxSafeOffset)

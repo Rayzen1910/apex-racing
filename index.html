@@ -112,6 +112,13 @@ input[type=range]::-moz-range-thumb{width:10px;height:14px;background:var(--text
 /* Hit flash */
 #hit-flash{position:fixed;inset:0;z-index:15;pointer-events:none;opacity:0;box-shadow:inset 0 0 64px var(--crimson);transition:opacity 120ms ease-out}
 
+/* Damage / fire warning pill */
+@keyframes damage-pulse{0%,100%{opacity:1}50%{opacity:.62}}
+#damage-pill{position:fixed;left:50%;top:calc(16px + env(safe-area-inset-top));transform:translateX(-50%);z-index:19;pointer-events:none;padding:5px 12px;border-radius:var(--radius);border:1px solid var(--crimson);background:rgba(42,18,25,.92);color:#FFB3BE;font:700 11px/1 var(--font-mono);letter-spacing:.1em;text-transform:uppercase;font-variant-numeric:tabular-nums;white-space:nowrap;animation:damage-pulse 720ms ease-in-out infinite}
+#damage-pill.is-fire{border-color:var(--amber);background:rgba(47,21,0,.92);color:var(--amber-text)}
+#damage-pill.is-exploded{border-color:var(--crimson);background:rgba(225,6,44,.92);color:#fff;animation:none}
+#damage-pill[hidden]{display:none}
+
 /* Touch / Mobile Landscape */
 body.touch{overscroll-behavior:none;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none}
 body.mobile #help{display:none}
@@ -284,7 +291,7 @@ body.touch #minimap-root{right:8px;top:calc(94px + env(safe-area-inset-top))}
 @media (max-height:480px) and (pointer:fine){#minimap-root{top:calc(88px + env(safe-area-inset-top))}}
 
 /* Main Menu Overlay — MLBB-Style Pitwall Telemetry Lobby */
-body.in-menu #hud,body.in-menu #debug,body.in-menu #help,body.in-menu #touch,body.in-menu #minimap-root,body.in-menu #minimap,body.in-menu #rival-markers-root,body.in-menu #rival-markers,body.in-menu #timing-tower-root,body.in-menu #timing-tower,body.in-menu #intro-overlay{display:none!important}
+body.in-menu #hud,body.in-menu #debug,body.in-menu #help,body.in-menu #touch,body.in-menu #minimap-root,body.in-menu #minimap,body.in-menu #rival-markers-root,body.in-menu #rival-markers,body.in-menu #timing-tower-root,body.in-menu #timing-tower,body.in-menu #intro-overlay,body.in-menu #damage-pill{display:none!important}
 body.in-menu #settings{top:calc(8px + env(safe-area-inset-top));right:20px;bottom:auto}
 body.in-menu #settings-panel{max-height:calc(100dvh - 64px - env(safe-area-inset-top) - env(safe-area-inset-bottom))}
 body.in-menu.touch #settings{top:calc(5px + env(safe-area-inset-top));right:10px}

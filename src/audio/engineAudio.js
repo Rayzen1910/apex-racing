@@ -310,6 +310,32 @@ export function createEngineAudio({
       }
       return params.intensity
     },
+    playExplosion(intensity = 1) {
+      if (!ctx || !initialized || ctx.state !== 'running') return false
+      const s = getSettings()
+      if (computeMasterGain(s?.masterVolume ?? 0.7, Boolean(s?.audioMuted)) <= 0) return false
+      const k = clamp(intensity, 0.25, 1.0)
+      playTone(112, 26, 0.58, clamp(0.32 * k, 0.08, 0.36), 'sawtooth')
+      playTone(68, 22, 0.72, clamp(0.36 * k, 0.1, 0.42), 'sine')
+      if (noiseBuffer) {
+        const t0 = ctx.currentTime
+        const src = ctx.createBufferSource()
+        const f = ctx.createBiquadFilter()
+        const g = ctx.createGain()
+        src.buffer = noiseBuffer
+        f.type = 'lowpass'
+        f.frequency.setValueAtTime(680, t0)
+        f.frequency.exponentialRampToValueAtTime(110, t0 + 0.56)
+        g.gain.setValueAtTime(clamp(0.30 * k, 0.08, 0.32), t0)
+        g.gain.exponentialRampToValueAtTime(0.0001, t0 + 0.58)
+        src.connect(f)
+        f.connect(g)
+        g.connect(masterGain)
+        src.start(t0)
+        src.stop(t0 + 0.6)
+      }
+      return true
+    },
     dispose() {
       if (disposed) return
       disposed = true

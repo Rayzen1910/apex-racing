@@ -13,6 +13,14 @@ import { createComposer } from './effects/createComposer.js'
 import { getQualityPreset, QUALITY_PRESETS } from './effects/qualityTiers.js'
 import { createTrackParticles } from './effects/trackParticles.js'
 import { createSkidmarks } from './effects/skidmarks.js'
+import {
+  CRASH_STAGES,
+  createCrashFx,
+  createDamageState,
+  resetDamageState,
+  applyCollisionDamage,
+  stepDamageState,
+} from './effects/crashFx.js'
 import { createEngineAudio } from './audio/engineAudio.js'
 import { createInput, createKeyboardSource, createTouchSource } from './controls/createInput.js'
 import { createGamepadSource } from './controls/createGamepad.js'
@@ -180,6 +188,7 @@ const circuitView = createCircuitView(circuit, { textureSet, qualityTier: contro
 scene.add(circuitView.group)
 const trackParticles = createTrackParticles(scene, { maxParticles: QUALITY_PRESETS.ultra.maxParticles })
 const skidmarks = createSkidmarks(scene, { maxQuads: 192 })
+const crashFx = createCrashFx(scene, { qualityTier: controlSettings.qualityTier })
 let records = loadRecords()
 let currentMode = getGameMode(DEFAULT_MODE_ID)
 let currentLaps = DEFAULT_LAP_COUNT
@@ -203,12 +212,60 @@ car.reset(...START)
 syncSunShadowTarget(START[0], START[2])
 raceSession.seed(car.body.position.x, car.body.position.z)
 const view = createCarView(scene, car.cfg, gridSlots[0].livery, { qualityTier: controlSettings.qualityTier })
+const playerDamage = createDamageState()
+const circuitPts = circuit.points
+const getNearestCircuitRecovery = (px, pz) => {
+  let best = 0
+  let bestSq = Infinity
+  for (let i = 0; i < circuitPts.length; i++) {
+    const dx = px - circuitPts[i].x
+    const dz = pz - circuitPts[i].z
+    const dSq = dx * dx + dz * dz
+    if (dSq < bestSq) {
+      bestSq = dSq
+      best = i
+    }
+  }
+  const p = circuitPts[best]
+  return { x: p.x, z: p.z, yaw: Math.atan2(p.tx, p.tz) }
+}
+let impactX = 0, impactY = 0, impactZ = 0, impactNx = 0, impactNy = 0.6, impactNz = 0
+const readContactInfo = (body, e) => {
+  const c = e?.contact
+  if (c && c.bi && c.bj && c.ri && c.rj && c.ni) {
+    if (c.bi === body) {
+      impactX = body.position.x + c.ri.x
+      impactY = body.position.y + c.ri.y
+      impactZ = body.position.z + c.ri.z
+      impactNx = c.ni.x
+      impactNy = c.ni.y
+      impactNz = c.ni.z
+    } else {
+      impactX = body.position.x + c.rj.x
+      impactY = body.position.y + c.rj.y
+      impactZ = body.position.z + c.rj.z
+      impactNx = -c.ni.x
+      impactNy = -c.ni.y
+      impactNz = -c.ni.z
+    }
+  } else {
+    impactX = body.position.x
+    impactY = body.position.y + 0.35
+    impactZ = body.position.z
+    impactNx = 0
+    impactNy = 0.7
+    impactNz = 0
+  }
+}
 
 const maxAiCount = Math.max(0, gridSlots.length - 1)
 const aiRacers = []
 const standingStates = gridSlots.map((slot) => ({
   x: slot.x,
   z: slot.z,
+  vx: 0,
+  vz: 0,
+  speed: 0,
   lap: 1,
   completedLaps: 0,
   checkpointsPassed: 0,
@@ -229,12 +286,14 @@ const ensureAiPool = (count) => {
     const aiDriver = createAiDriver(circuit, { ...slot.aiConfig, difficulty: currentDifficulty })
     const aiTracker = createLapTracker(circuit.checkpoints)
     aiTracker.seed(aiCar.body.position.x, aiCar.body.position.z)
-    aiRacers.push({
+    const aiDamage = createDamageState()
+    const racer = {
       slot,
       car: aiCar,
       view: aiView,
       driver: aiDriver,
       tracker: aiTracker,
+      damage: aiDamage,
       inWorld: true,
       prev: aiCar.body.position.clone(),
       prevQ: aiCar.body.quaternion.clone(),
@@ -243,7 +302,20 @@ const ensureAiPool = (count) => {
       pose: { x: slot.x, z: slot.z, yaw: slot.yaw, speed: 0 },
       finished: false,
       finishTime: Infinity,
+    }
+    aiCar.body.addEventListener('collide', (e) => {
+      if (!racer.inWorld || inMenu || broadcastIntro.active || raceSession.state.phase !== RACE_PHASES.RUNNING) return
+      const rawVel = e?.contact?.getImpactVelocityAlongNormal?.()
+      const impactSpeed = Math.abs(Number(rawVel) || 0)
+      const hit = applyCollisionDamage(aiDamage, impactSpeed)
+      if (!hit.applied) return
+      readContactInfo(aiCar.body, e)
+      crashFx.emitImpact(impactX, impactY, impactZ, impactNx, impactNy, impactNz, hit.impactKind, Math.min(1, impactSpeed / 26))
+      if (hit.exploded) {
+        engineAudio.playExplosion?.(0.55)
+      }
     })
+    aiRacers.push(racer)
   }
 }
 
@@ -276,6 +348,9 @@ const updateStandings = () => {
   const ps = standingStates[0]
   ps.x = car.body.position.x
   ps.z = car.body.position.z
+  ps.vx = car.body.velocity.x
+  ps.vz = car.body.velocity.z
+  ps.speed = car.state.speed
   ps.lap = pState.currentLap
   ps.completedLaps = pState.completedLaps.length
   ps.checkpointsPassed = pState.checkpointsPassed
@@ -286,6 +361,9 @@ const updateStandings = () => {
     const st = standingStates[i + 1]
     st.x = ai.car.body.position.x
     st.z = ai.car.body.position.z
+    st.vx = ai.car.body.velocity.x
+    st.vz = ai.car.body.velocity.z
+    st.speed = ai.car.state.speed
     st.lap = Math.min(pState.totalLaps, ai.tracker.state.lap)
     st.completedLaps = Math.max(0, ai.tracker.state.lap - 1)
     st.checkpointsPassed = ai.tracker.state.checkpointsPassed
@@ -317,6 +395,7 @@ const applyQualitySettings = (tier) => {
   for (let i = 0; i < aiRacers.length; i++) aiRacers[i].view.applyQuality(preset.id)
   trackParticles.setEnabled(preset.particles, preset.maxParticles)
   skidmarks.setEnabled(preset.skidmarks)
+  crashFx.applyQuality(preset.id)
   sun.intensity = preset.sunIntensity ?? 1.65
   hemiLight.intensity = preset.hemiIntensity ?? 1.35
   sun.castShadow = preset.shadows
@@ -380,6 +459,7 @@ const setActiveAiCount = (count) => {
     } else if (!enabled && ai.inWorld) {
       ai.car.vehicle.removeFromWorld(world)
       ai.inWorld = false
+      resetDamageState(ai.damage)
     }
   }
 }
@@ -387,6 +467,7 @@ const setActiveAiCount = (count) => {
 const resetCarToStart = () => {
   car.reset(...START)
   prev.copy(car.body.position); prevQ.copy(car.body.quaternion)
+  resetDamageState(playerDamage)
   chase.snap()
 }
 const resetAiGrid = () => {
@@ -396,6 +477,7 @@ const resetAiGrid = () => {
     ai.car.reset(s.x, s.z, s.yaw)
     ai.prev.copy(ai.car.body.position)
     ai.prevQ.copy(ai.car.body.quaternion)
+    resetDamageState(ai.damage)
     if (ai.driver.cfg.difficulty !== currentDifficulty) {
       ai.driver.setDifficulty(currentDifficulty)
     } else {
@@ -466,6 +548,7 @@ const doRestart = () => {
   engineAudio.resetDebounce()
   trackParticles.clear()
   skidmarks.clear()
+  crashFx.clear()
   resetCarToStart()
   resetAiGrid()
   standingsByAiCount.get(activeAiCount)?.reset()
@@ -492,7 +575,10 @@ const doPauseToggle = () => {
     chase.snap()
     chase.update(view.chassis, 0, 0.016)
   }
-  if (raceSession.togglePause()) release()
+  if (raceSession.togglePause()) {
+    crashFx.clear()
+    release()
+  }
 }
 const openMainMenu = () => {
   closeSettingsIfOpen()
@@ -500,6 +586,7 @@ const openMainMenu = () => {
   cancelIntro(true)
   trackParticles.clear()
   skidmarks.clear()
+  crashFx.clear()
   resetCarToStart()
   setActiveAiCount(0)
   timingTower.reset()
@@ -520,6 +607,7 @@ const startMode = (modeId, lapCount, aiCount = currentAiCount, difficultyId = cu
   engineAudio.resetDebounce()
   trackParticles.clear()
   skidmarks.clear()
+  crashFx.clear()
   currentMode = getGameMode(modeId)
   currentLaps = validateLapCount(lapCount)
   currentAiCount = validateAiCount(aiCount)
@@ -619,6 +707,7 @@ const dispose = () => {
   composer.dispose()
   trackParticles.dispose()
   skidmarks.dispose()
+  crashFx.dispose()
   textureSet.dispose()
   envMap?.dispose()
   sunGlare.dispose()
@@ -650,7 +739,9 @@ addEventListener('keydown', onGlobalKeydown)
 
 let input = controls.read()
 const GATED_INPUT = { throttle: 0, brake: 1, steer: 0, handbrake: false, reset: false, source: '' }
+const CRASH_CUT_INPUT = { throttle: 0, brake: 0.65, steer: 0, handbrake: false, reset: false, source: '' }
 const GATED_AI_INPUT = { throttle: 0, brake: 1, steer: 0, handbrake: 0, reset: false, source: 'ai' }
+const CRASH_CUT_AI_INPUT = { throttle: 0, brake: 0.65, steer: 0, handbrake: 0, reset: false, source: 'ai' }
 const FWD_AXIS = new Vec3(0, 0, 1)
 const aiFwd = new Vec3()
 let activeInput = GATED_INPUT
@@ -662,6 +753,17 @@ car.body.addEventListener('collide', (e) => {
   const rawVel = e?.contact?.getImpactVelocityAlongNormal?.()
   const impactSpeed = Math.abs(Number(rawVel) || 0)
   const intensity = engineAudio.playCollision(impactSpeed)
+  const hit = applyCollisionDamage(playerDamage, impactSpeed)
+  if (hit.applied) {
+    readContactInfo(car.body, e)
+    crashFx.emitImpact(impactX, impactY, impactZ, impactNx, impactNy, impactNz, hit.impactKind, Math.min(1, impactSpeed / 26))
+    if (hit.exploded) {
+      chase.addShake(1.0)
+      overlays.triggerHitFlash(1.0)
+      engineAudio.playExplosion?.(1.0)
+      return
+    }
+  }
   if (intensity) {
     chase.addShake(intensity * 0.65)
     overlays.triggerHitFlash(intensity * 0.7)
@@ -672,28 +774,46 @@ const pos = prev.clone(), quat = prevQ.clone()
 const stepper = createStepper(FIXED_STEP, (dt) => {
   prev.copy(car.body.position); prevQ.copy(car.body.quaternion)
   const isRunning = raceSession.state.phase === RACE_PHASES.RUNNING
-  car.update(activeInput, dt)
+  if (isRunning && stepDamageState(playerDamage, dt)) {
+    const rec = getNearestCircuitRecovery(car.body.position.x, car.body.position.z)
+    car.reset(rec.x, rec.z, rec.yaw)
+    prev.copy(car.body.position); prevQ.copy(car.body.quaternion)
+    chase.snap()
+    crashFx.clear()
+  }
+  car.update(playerDamage.stage === CRASH_STAGES.EXPLODED ? CRASH_CUT_INPUT : activeInput, dt)
   if (activeAiCount > 0) {
     const rivalLists = aiRivalListsByCount.get(activeAiCount)
     for (let i = 0; i < activeAiCount; i++) {
       const ai = aiRacers[i]
       ai.prev.copy(ai.car.body.position)
       ai.prevQ.copy(ai.car.body.quaternion)
+      if (isRunning && stepDamageState(ai.damage, dt)) {
+        const rec = ai.driver.getRecoveryPose(ai.car.body.position.x, ai.car.body.position.z)
+        ai.car.reset(rec.x, rec.z, rec.yaw)
+        ai.prev.copy(ai.car.body.position)
+        ai.prevQ.copy(ai.car.body.quaternion)
+        ai.tracker.seed(ai.car.body.position.x, ai.car.body.position.z)
+      }
       let aiInput = GATED_AI_INPUT
       if (isRunning && !ai.finished) {
-        ai.car.body.quaternion.vmult(FWD_AXIS, aiFwd)
-        ai.pose.x = ai.car.body.position.x
-        ai.pose.z = ai.car.body.position.z
-        ai.pose.yaw = Math.atan2(aiFwd.x, aiFwd.z)
-        ai.pose.speed = ai.car.state.speed
-        aiInput = ai.driver.update(ai.pose, rivalLists[i], dt)
-        if (aiInput.reset) {
-          const rec = ai.driver.getRecoveryPose(ai.pose.x, ai.pose.z)
-          ai.car.reset(rec.x, rec.z, rec.yaw)
-          ai.prev.copy(ai.car.body.position)
-          ai.prevQ.copy(ai.car.body.quaternion)
-          ai.tracker.seed(ai.car.body.position.x, ai.car.body.position.z)
-          aiInput = GATED_AI_INPUT
+        if (ai.damage.stage === CRASH_STAGES.EXPLODED) {
+          aiInput = CRASH_CUT_AI_INPUT
+        } else {
+          ai.car.body.quaternion.vmult(FWD_AXIS, aiFwd)
+          ai.pose.x = ai.car.body.position.x
+          ai.pose.z = ai.car.body.position.z
+          ai.pose.yaw = Math.atan2(aiFwd.x, aiFwd.z)
+          ai.pose.speed = ai.car.state.speed
+          aiInput = ai.driver.update(ai.pose, rivalLists[i], dt)
+          if (aiInput.reset) {
+            const rec = ai.driver.getRecoveryPose(ai.pose.x, ai.pose.z)
+            ai.car.reset(rec.x, rec.z, rec.yaw)
+            ai.prev.copy(ai.car.body.position)
+            ai.prevQ.copy(ai.car.body.quaternion)
+            ai.tracker.seed(ai.car.body.position.x, ai.car.body.position.z)
+            aiInput = GATED_AI_INPUT
+          }
         }
       }
       ai.car.update(aiInput, dt)
@@ -763,6 +883,7 @@ startLoop(renderer, (dt) => {
   input = controls.read()
   const phase = raceSession.state.phase
   if (!inMenu && !broadcastIntro.active && phase === RACE_PHASES.RUNNING && input.reset) {
+    crashFx.clear()
     resetCarToStart()
     raceSession.resetCurrentLap(car.body.position.x, car.body.position.z)
   }
@@ -823,6 +944,11 @@ startLoop(renderer, (dt) => {
     const offTrackNow = isOffTrack(car.body.position.x, car.body.position.z)
     trackParticles.emitCarEffects(car, offTrackNow, dt)
     skidmarks.emitFromCar(car, offTrackNow)
+    crashFx.emitCarDamage(car, playerDamage, dt)
+    for (let i = 0; i < activeAiCount; i++) {
+      crashFx.emitCarDamage(aiRacers[i].car, aiRacers[i].damage, dt)
+    }
+    crashFx.update(dt)
   }
 
   windElapsed += dt
@@ -830,7 +956,7 @@ startLoop(renderer, (dt) => {
   circuitView.updateWind(windElapsed)
   circuitView.updateCrowd(dt)
   circuitView.updateStartLights(inMenu || introActiveNow ? null : raceSession.state)
-  hud.update(car.state, controls.last, raceSession.state, car.cfg.maxRpm)
+  hud.update(car.state, controls.last, raceSession.state, car.cfg.maxRpm, audioTickOpts.active ? playerDamage : null)
   overlays.update(raceSession.state, introActiveNow)
   settingsPanel.updateActiveDevice(controls.last, gamepad.connected)
   if (inMenu) mainMenu.updateActiveDevice(controls.last, gamepad.connected)
