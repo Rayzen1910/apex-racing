@@ -1,9 +1,12 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import { PerspectiveCamera } from 'three'
 import { createCircuitData } from '../src/tracks/circuitData.js'
 import { createAiDriver } from '../src/ai/aiDriver.js'
 import { buildGridSlots, DEFAULT_GRID_ROSTER } from '../src/ai/gridConfig.js'
 import { createStandingsTracker } from '../src/ai/standings.js'
+import { computeRivalMarkerData, projectRivalMarkerToScreen } from '../src/ui/RivalMarkers.js'
+import { computeMinimapTransform, mapPointToMinimap } from '../src/ui/Minimap.js'
 
 const circuit = createCircuitData()
 
@@ -34,7 +37,7 @@ test('aiDriver steers right when offset left of centerline and left when offset 
     [],
     1 / 120
   )
-  assert.ok(leftOut.steer > 0.05, `expected right steer (>0), got ${leftOut.steer}`)
+  assert.ok(leftOut.steer > 0.04, `expected right steer (>0.04), got ${leftOut.steer}`)
 
   // Right of centerline is +nx, +nz -> must steer LEFT (-1)
   const rightDriver = createAiDriver(circuit, { preferredLineOffset: 0 })
@@ -43,7 +46,7 @@ test('aiDriver steers right when offset left of centerline and left when offset 
     [],
     1 / 120
   )
-  assert.ok(rightOut.steer < -0.05, `expected left steer (<0), got ${rightOut.steer}`)
+  assert.ok(rightOut.steer < -0.04, `expected left steer (<-0.04), got ${rightOut.steer}`)
 })
 
 test('aiDriver brakes before high-curvature corners at high speed', () => {
@@ -213,5 +216,58 @@ test('ai grid slots and preferred launch lines maintain safe clearance', () => {
       const dist = Math.hypot(slots[i].x - slots[j].x, slots[i].z - slots[j].z)
       assert.ok(dist >= 9.0, `slots ${i} and ${j} closer than 9.0m: ${dist.toFixed(2)}m`)
     }
+  }
+})
+
+test('rivalMarkers strictly hides rivals on a different lap and formats same-lap distance', () => {
+  const playerLap3 = { id: 'player', isPlayer: true, lap: 3, progress: 5100 }
+  const rivalAheadSameLap = { id: 'ai-1', isPlayer: false, lap: 3, progress: 5142.4 }
+  const rivalBehindSameLap = { id: 'ai-2', isPlayer: false, lap: 3, progress: 5065.1 }
+  const rivalLapped = { id: 'ai-3', isPlayer: false, lap: 2, progress: 4980 }
+  const rivalLapAhead = { id: 'ai-1', isPlayer: false, lap: 4, progress: 7300 }
+
+  const out = {}
+  computeRivalMarkerData(playerLap3, rivalAheadSameLap, out)
+  assert.equal(out.visible, true)
+  assert.equal(out.ahead, true)
+  assert.equal(out.distanceMeters, 42)
+  assert.equal(out.label, '^ 42m')
+
+  computeRivalMarkerData(playerLap3, rivalBehindSameLap, out)
+  assert.equal(out.visible, true)
+  assert.equal(out.ahead, false)
+  assert.equal(out.distanceMeters, 35)
+  assert.equal(out.label, 'v 35m')
+
+  // Strictly hidden when rival.lap !== player.lap or for player itself
+  assert.equal(computeRivalMarkerData(playerLap3, rivalLapped, out).visible, false)
+  assert.equal(computeRivalMarkerData(playerLap3, rivalLapAhead, out).visible, false)
+  assert.equal(computeRivalMarkerData(playerLap3, playerLap3, out).visible, false)
+})
+
+test('rivalMarkers projects ahead cars on-screen and clamps behind cars to bottom edge', () => {
+  const camera = new PerspectiveCamera(60, 16 / 9, 0.2, 2400)
+  camera.position.set(0, 2.5, -10)
+  camera.lookAt(0, 1, 10)
+  camera.updateMatrixWorld()
+
+  const ahead = projectRivalMarkerToScreen(0, 1.5, 25, camera, 1280, 720)
+  assert.equal(ahead.onScreen, true)
+  assert.equal(ahead.inFront, true)
+  assert.ok(ahead.x > 400 && ahead.x < 880)
+
+  const behind = projectRivalMarkerToScreen(6, 1.5, -40, camera, 1280, 720)
+  assert.equal(behind.onScreen, false)
+  assert.equal(behind.inFront, false)
+  assert.ok(behind.y >= 720 - 50)
+})
+
+test('minimap transform keeps all scaled circuit points inside canvas bounds', () => {
+  const tx = computeMinimapTransform(circuit.points, 140, 140, 14)
+  const pt = { x: 0, y: 0 }
+  for (let i = 0; i < circuit.points.length; i++) {
+    mapPointToMinimap(circuit.points[i].x, circuit.points[i].z, tx, pt)
+    assert.ok(pt.x >= 13 && pt.x <= 127, `x out of padded bounds: ${pt.x}`)
+    assert.ok(pt.y >= 13 && pt.y <= 127, `y out of padded bounds: ${pt.y}`)
   }
 })

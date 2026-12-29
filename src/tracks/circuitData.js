@@ -1,8 +1,10 @@
 // Pure-JS closed-loop fictional Formula circuit generator.
 // Zero Three.js or cannon-es imports so Node unit tests can run it directly.
 
+export const TRACK_SCALE = 2.0
+
 export const TRACK_CONFIG = {
-  samples: 140,
+  samples: 240,
   width: 18,         // drivable asphalt width (m)
   kerbWidth: 1.2,    // kerb strip width per side (m)
   runoffWidth: 5.0,  // gravel runoff width per side (m)
@@ -11,10 +13,10 @@ export const TRACK_CONFIG = {
   checkpointCount: 6, // includes start/finish at index 0
 }
 
-// Closed-loop control points (x, z in meters) forming a fictional GP circuit
+// Closed-loop control points (x, z in meters before TRACK_SCALE) forming a fictional GP circuit
 // with a long main straight, sweeping S-curves, hairpin, and fast chicane.
-const CONTROL_POINTS = [
-  [0, -180],     // start/finish straight (heading +Z -> -Z wait: let's go +Z)
+const RAW_CONTROL_POINTS = [
+  [0, -180],     // start/finish straight
   [0, -80],
   [0, 60],
   [10, 150],     // T1 fast right
@@ -30,6 +32,8 @@ const CONTROL_POINTS = [
   [90, -230],    // back straight
   [30, -225],
 ]
+
+export const CONTROL_POINTS = RAW_CONTROL_POINTS.map(([x, z]) => [x * TRACK_SCALE, z * TRACK_SCALE])
 
 function catmullRom(p0, p1, p2, p3, t) {
   const t2 = t * t
@@ -94,11 +98,15 @@ function sampleClosedSpline(controlPoints, numSamples) {
 
 export function createCircuitData(overrides = {}) {
   const cfg = { ...TRACK_CONFIG, ...overrides }
+  const scale = Number.isFinite(overrides.scale) && overrides.scale > 0 ? overrides.scale : TRACK_SCALE
+  const controlPts = scale === TRACK_SCALE
+    ? CONTROL_POINTS
+    : RAW_CONTROL_POINTS.map(([x, z]) => [x * scale, z * scale])
   const halfWidth = cfg.width * 0.5
   const kerbOffset = halfWidth + cfg.kerbWidth
   const barrierOffset = kerbOffset + cfg.runoffWidth
 
-  const { points, length } = sampleClosedSpline(CONTROL_POINTS, cfg.samples)
+  const { points, length } = sampleClosedSpline(controlPts, cfg.samples)
   const n = points.length
 
   // Compute tangents, right-hand normals, and curvature

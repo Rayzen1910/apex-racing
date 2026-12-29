@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { createCircuitData } from '../src/tracks/circuitData.js'
+import { createCircuitData, TRACK_SCALE, TRACK_CONFIG } from '../src/tracks/circuitData.js'
 import { createCircuitPhysics } from '../src/tracks/circuitPhysics.js'
 import { createLapTracker } from '../src/race/lapTracker.js'
 import { createWorld } from '../src/physics/createWorld.js'
@@ -87,4 +87,21 @@ test('lapTracker rejects skipped checkpoints and completes valid laps', () => {
   assert.equal(tracker.state.nextCheckpoint, 1)
   assert.equal(tracker.state.lap, 2)
   assert.equal(tracker.state.bestLapTime, best)
+})
+
+test('circuitData scales track geometry 2x while preserving realistic track width and 240 samples', () => {
+  assert.equal(TRACK_SCALE, 2.0)
+  assert.equal(TRACK_CONFIG.samples, 240)
+
+  const scaled = createCircuitData()
+  const base = createCircuitData({ scale: 1.0 })
+
+  assert.equal(scaled.points.length, 240)
+  assert.equal(scaled.width, 18)
+  assert.equal(scaled.cfg.kerbWidth, 1.2)
+  assert.equal(scaled.cfg.runoffWidth, 5.0)
+  assert.ok(scaled.length > 2000, `2x track length should exceed 2000m, got ${scaled.length.toFixed(1)}`)
+  assert.ok(Math.abs(scaled.length - base.length * 2.0) < 1e-3, '2x circuit length must double 1x baseline')
+  assert.ok(Math.abs(scaled.start.x - base.start.x * 2.0) < 1e-6)
+  assert.ok(Math.abs(scaled.start.z - base.start.z * 2.0) < 1e-6)
 })

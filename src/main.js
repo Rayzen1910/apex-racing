@@ -39,6 +39,8 @@ import { createStandingsTracker } from './ai/standings.js'
 import { createHud } from './ui/Hud.js'
 import { createRaceOverlays } from './ui/RaceOverlays.js'
 import { createMainMenu } from './ui/MainMenu.js'
+import { createRivalMarkers } from './ui/RivalMarkers.js'
+import { createMinimap } from './ui/Minimap.js'
 import { createSettingsPanel } from './ui/SettingsPanel.js'
 import { createTouchMode } from './controls/touchMode.js'
 import { createTouchControls } from './ui/TouchControls.js'
@@ -126,9 +128,9 @@ const initialPreset = getQualityPreset(controlSettings.qualityTier)
 const scene = new Scene()
 scene.background = new Color(initialPreset.fogColor)
 scene.fog = new Fog(initialPreset.fogColor, initialPreset.fogNear, initialPreset.fogFar)
-const skyDome = createSkyDome({ radius: 820, sunDirection: [30, 60, -20] })
+const skyDome = createSkyDome({ radius: 1700, sunDirection: [30, 60, -20] })
 scene.add(skyDome.mesh)
-const sunGlare = createSunGlareSprite({ sunDirection: [30, 60, -20] })
+const sunGlare = createSunGlareSprite({ sunDirection: [30, 60, -20], distance: 1350, scale: 340 })
 scene.add(sunGlare.sprite)
 let envMap = null
 const ensureEnvMap = () => {
@@ -139,20 +141,29 @@ scene.environment = initialPreset.envMap ? ensureEnvMap() : null
 setBootStage('Building procedural textures...')
 const maxAnisotropy = renderer.capabilities?.getMaxAnisotropy?.() ?? 1
 const textureSet = createProceduralTextureSet({ qualityTier: controlSettings.qualityTier, maxAnisotropy })
-const camera = new PerspectiveCamera(60, Math.max(1, innerWidth) / Math.max(1, innerHeight), 0.2, 950)
+const camera = new PerspectiveCamera(60, Math.max(1, innerWidth) / Math.max(1, innerHeight), 0.2, 2400)
 const sun = new DirectionalLight(0xffffff, 1.65)
-sun.position.set(30, 60, -20)
-sun.shadow.camera.near = 5
-sun.shadow.camera.far = 220
-sun.shadow.camera.left = -80
-sun.shadow.camera.right = 80
-sun.shadow.camera.top = 80
-sun.shadow.camera.bottom = -80
-scene.add(new HemisphereLight(0xdceeff, 0x445544, 1.35), sun)
+sun.position.set(60, 120, -40)
+sun.shadow.camera.near = 10
+sun.shadow.camera.far = 320
+sun.shadow.camera.left = -95
+sun.shadow.camera.right = 95
+sun.shadow.camera.top = 95
+sun.shadow.camera.bottom = -95
+sun.shadow.camera.updateProjectionMatrix()
+scene.add(new HemisphereLight(0xdceeff, 0x445544, 1.35), sun, sun.target)
 
 setBootStage('Creating circuit & physics...')
 const world = createWorld()
 const circuit = createCircuitData()
+skyDome.mesh.position.set(circuit.bounds.centerX, 0, circuit.bounds.centerZ)
+sunGlare.sprite.position.x += circuit.bounds.centerX
+sunGlare.sprite.position.z += circuit.bounds.centerZ
+const syncSunShadowTarget = (px, pz) => {
+  sun.target.position.set(px, 0, pz)
+  sun.position.set(px + 60, 120, pz - 40)
+  sun.target.updateMatrixWorld()
+}
 const circuitPhysics = createCircuitPhysics(world, circuit)
 const circuitView = createCircuitView(circuit, { textureSet, qualityTier: controlSettings.qualityTier })
 scene.add(circuitView.group)
@@ -176,6 +187,7 @@ setBootStage('Spawning cars...')
 const car = createFormulaCar(world)
 const START = [gridSlots[0].x, gridSlots[0].z, gridSlots[0].yaw]
 car.reset(...START)
+syncSunShadowTarget(START[0], START[2])
 raceSession.seed(car.body.position.x, car.body.position.z)
 const view = createCarView(scene, car.cfg, gridSlots[0].livery, { qualityTier: controlSettings.qualityTier })
 
@@ -285,6 +297,8 @@ const gamepad = createGamepadSource({
 const controls = createInput([keyboard, touch, gamepad], { getSettings })
 const telemetry = createTelemetry()
 const hud = createHud(document.getElementById('hud'))
+const rivalMarkers = createRivalMarkers(document.getElementById('rival-markers-root'), { maxMarkers: aiRacers.length })
+const minimap = createMinimap(document.getElementById('minimap-root'), circuit)
 const settingsPanel = createSettingsPanel(document.getElementById('settings'), {
   getSettings,
   onChange(next) {
@@ -304,6 +318,10 @@ const settingsPanel = createSettingsPanel(document.getElementById('settings'), {
 let touchControls = null, debugWanted = true
 // never leave a pedal or the stick stuck when focus, pause, finish, or layout changes
 release = () => { controls.clear(); touchControls?.release(); engineAudio.silence() }
+const closeSettingsIfOpen = () => {
+  const panel = document.getElementById('settings-panel')
+  if (panel && !panel.hidden) document.getElementById('set-close')?.click()
+}
 
 const setAiActive = (active) => {
   if (aiActive === active) return
@@ -344,6 +362,7 @@ const resetAiGrid = () => {
   }
 }
 const doRestart = () => {
+  closeSettingsIfOpen()
   release()
   lastCountdownCue = ''
   engineAudio.resetDebounce()
@@ -360,15 +379,22 @@ const doPauseToggle = () => {
   if (raceSession.togglePause()) release()
 }
 const openMainMenu = () => {
+  closeSettingsIfOpen()
   release()
   trackParticles.clear()
   skidmarks.clear()
+  resetCarToStart()
+  setAiActive(false)
+  menuOrbitTime = 0
   inMenu = true
   document.body.classList.add('in-menu')
   overlays.setMenuOpen(true)
+  rivalMarkers.hideAll()
+  minimap.update(null, null, false)
   mainMenu.show(records)
 }
 const startMode = (modeId, lapCount) => {
+  closeSettingsIfOpen()
   release()
   lastCountdownCue = ''
   engineAudio.resetDebounce()
@@ -392,10 +418,16 @@ const startMode = (modeId, lapCount) => {
   document.body.classList.remove('in-menu')
   mainMenu.hide()
   overlays.setMenuOpen(false)
+  camera.fov = 60
+  camera.updateProjectionMatrix()
+  view.sync(car.body.position, car.body.quaternion, car.vehicle, car.state)
+  chase.snap()
+  chase.update(view.chassis, 0, 0.016)
 }
 const overlays = createRaceOverlays(document.getElementById('overlays'), {
   onPauseToggle: doPauseToggle,
   onResume() {
+    closeSettingsIfOpen()
     raceSession.resume()
   },
   onRestart: doRestart,
@@ -424,12 +456,14 @@ const touchMode = createTouchMode({
     debugWanted = !hud.debug.hidden
     hud.debug.hidden = true
     touchControls = createTouchControls(document.getElementById('touch'), touch)
+    minimap.resize()
   },
   onHide() {
     document.body.classList.remove('touch')
     hud.debug.hidden = !debugWanted
     touchControls.destroy()
     touchControls = null
+    minimap.resize()
   },
 })
 document.body.classList.toggle('mobile', touchMode.mobile)
@@ -450,6 +484,8 @@ addEventListener('beforeunload', () => {
   skyDome.dispose()
   circuitView.dispose()
   view.dispose()
+  rivalMarkers.destroy()
+  minimap.destroy()
   for (let i = 0; i < aiRacers.length; i++) aiRacers[i].view.dispose()
 })
 addEventListener('keydown', (e) => {
@@ -546,9 +582,27 @@ addEventListener('resize', () => {
   camera.updateProjectionMatrix()
   renderer.setSize(w, h)
   composer.setSize(w, h)
+  minimap.resize()
 })
 
-let frameMs = 16.7, debugAge = 1, windElapsed = 0
+let frameMs = 16.7, debugAge = 1, windElapsed = 0, menuOrbitTime = 0
+const updateLobbyCamera = (dt) => {
+  menuOrbitTime += dt
+  const p = view.chassis.position
+  const aspect = Math.max(0.5, camera.aspect || 1)
+  const dist = aspect < 1 ? 5.3 / Math.sqrt(aspect) : 5.4
+  const height = aspect < 1 ? 2.15 : 1.75
+  const yaw = START[2] + 0.58 + menuOrbitTime * 0.14
+  const sinY = Math.sin(yaw)
+  const cosY = Math.cos(yaw)
+  const rightShift = aspect < 1 ? 0.15 : 1.35
+  camera.position.set(p.x + sinY * dist, p.y + height, p.z + cosY * dist)
+  camera.lookAt(p.x + cosY * rightShift, p.y + 0.45, p.z - sinY * rightShift)
+  if (Math.abs(camera.fov - 52) > 0.05) {
+    camera.fov = 52
+    camera.updateProjectionMatrix()
+  }
+}
 startLoop(renderer, (dt) => {
   if (contextLost || runtimeStatus.getState().state === RUNTIME_STATES.ERROR) return
   input = controls.read()
@@ -588,7 +642,10 @@ startLoop(renderer, (dt) => {
     chase.update(view.chassis, car.state.kmh, dt)
   } else if (inMenu) {
     view.sync(car.body.position, car.body.quaternion, car.vehicle, car.state)
-    chase.update(view.chassis, 0, dt)
+    updateLobbyCamera(dt)
+  }
+  if (sun.castShadow) {
+    syncSunShadowTarget(car.body.position.x, car.body.position.z)
   }
   prevPhase = raceSession.state.phase
   const cdCue = (!inMenu && raceSession.state.phase !== RACE_PHASES.PAUSED && raceSession.state.phase !== RACE_PHASES.FINISHED)
@@ -614,6 +671,10 @@ startLoop(renderer, (dt) => {
   hud.update(car.state, controls.last, raceSession.state, car.cfg.maxRpm)
   overlays.update(raceSession.state)
   settingsPanel.updateActiveDevice(controls.last, gamepad.connected)
+  if (inMenu) mainMenu.updateActiveDevice(controls.last, gamepad.connected)
+  const activeRaceView = !inMenu && phase !== RACE_PHASES.PAUSED && phase !== RACE_PHASES.FINISHED
+  rivalMarkers.update(aiRacers, raceSession.state.standings, camera, innerWidth, innerHeight, activeRaceView && aiActive)
+  minimap.update(car.body.position, aiActive ? aiRacers : null, !inMenu && phase !== RACE_PHASES.FINISHED)
   debugAge += dt
   if (!hud.debug.hidden && debugAge > 0.1) {
     debugAge = 0

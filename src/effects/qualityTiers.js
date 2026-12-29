@@ -23,8 +23,8 @@ export const QUALITY_PRESETS = Object.freeze({
     anisotropy: 1,
     toneMappingExposure: 1.0,
     fogColor: 0x99bddb,
-    fogNear: 150,
-    fogFar: 650,
+    fogNear: 240,
+    fogFar: 1200,
     // Phase 9.2 visual polish flags
     contactShadow: true,
     brakeLight: true,
@@ -55,8 +55,8 @@ export const QUALITY_PRESETS = Object.freeze({
     anisotropy: 2,
     toneMappingExposure: 1.08,
     fogColor: 0xc2d8ea,
-    fogNear: 165,
-    fogFar: 740,
+    fogNear: 270,
+    fogFar: 1380,
     // Phase 9.2 visual polish flags
     contactShadow: true,
     brakeLight: true,
@@ -87,8 +87,8 @@ export const QUALITY_PRESETS = Object.freeze({
     anisotropy: 4,
     toneMappingExposure: 1.12,
     fogColor: 0xc2d8ea,
-    fogNear: 180,
-    fogFar: 800,
+    fogNear: 300,
+    fogFar: 1500,
     // Phase 9.2 visual polish flags
     contactShadow: true,
     brakeLight: true,
@@ -119,8 +119,8 @@ export const QUALITY_PRESETS = Object.freeze({
     anisotropy: 16,
     toneMappingExposure: 1.15,
     fogColor: 0xc2d8ea,
-    fogNear: 190,
-    fogFar: 860,
+    fogNear: 320,
+    fogFar: 1650,
     // Phase 9.2 visual polish flags
     contactShadow: true,
     brakeLight: true,
