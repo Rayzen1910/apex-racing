@@ -5,9 +5,10 @@ import {
   Mesh,
   BoxGeometry,
   CylinderGeometry,
-  SphereGeometry,
   PlaneGeometry,
   ConeGeometry,
+  BufferGeometry,
+  Float32BufferAttribute,
   MeshLambertMaterial,
   MeshStandardMaterial,
   MeshBasicMaterial,
@@ -16,14 +17,21 @@ import {
   Color,
   CanvasTexture,
   SRGBColorSpace,
+  DoubleSide,
+  RepeatWrapping,
+  ClampToEdgeWrapping,
+  LinearMipmapLinearFilter,
+  LinearFilter,
 } from 'three'
 import {
   FICTIONAL_SPONSORS,
   BRAKING_DISTANCES,
   TEAM_GARAGE_BAYS,
+  TEAM_FAN_CLUSTERS,
+  SPECTATOR_SKIN_TONES,
+  CROWD_STRIP_CONFIG,
   getAtmosphereDensity,
-  getClusterFanColor,
-  getSpectatorHeadColor,
+  getCrowdStripConfig,
   computeStartLightsState,
   computeMarshalFlagState,
   formatLedScreenState,
@@ -228,6 +236,363 @@ function deterministicHash(seed) {
   return x - Math.floor(x)
 }
 
+function intToCssHex(hex) {
+  return `#${(hex & 0xffffff).toString(16).padStart(6, '0')}`
+}
+
+function shiftHexColor(hex, delta) {
+  const r = Math.min(255, Math.max(0, ((hex >> 16) & 255) + delta))
+  const g = Math.min(255, Math.max(0, ((hex >> 8) & 255) + delta))
+  const b = Math.min(255, Math.max(0, (hex & 255) + delta))
+  return `rgb(${r},${g},${b})`
+}
+
+const CROWD_HAIR_COLORS = ['#1c1917', '#3b281c', '#5c3a21', '#7c3f26', '#b8945f', '#52525b']
+const CROWD_NEUTRAL_JACKETS = [0x64748b, 0x475569, 0x94a3b8, 0x334155, 0xcbd5e1, 0x3f4c5c]
+const CROWD_DARK_JACKETS = [0x1e293b, 0x2b3441, 0x334155]
+const CROWD_LIGHT_JACKETS = [0xe2e8f0, 0xf1f5f9, 0xcbd5e1]
+
+// Procedural alpha-cutout horizontal billboard strip of 14-16 seated spectators
+// with rounded heads, distinct hair/caps/hats, varied skin tones, curved shoulders,
+// resting arms, occasional raised cheering arms, and waving team flags.
+export function createCrowdStripTexture({
+  width = 1024,
+  height = 128,
+  clusterColor = null,
+  seed = 1,
+  spectatorCount = CROWD_STRIP_CONFIG.spectatorCount,
+  extraFlags = true,
+} = {}) {
+  const canvas = document.createElement('canvas')
+  canvas.width = width
+  canvas.height = height
+  const ctx = canvas.getContext('2d')
+  ctx.clearRect(0, 0, width, height)
+
+  const count = Math.max(14, Math.min(16, spectatorCount))
+  const s = width / 1024
+  const hScale = height / 128
+  const slotW = width / count
+  const baseY = height
+
+  for (let i = 0; i < count; i++) {
+    const baseSeed = seed * 131 + i * 37.7
+    const hJitter = deterministicHash(baseSeed + 1)
+    const hHeight = deterministicHash(baseSeed + 2)
+    const hSkin = deterministicHash(baseSeed + 3)
+    const hHair = deterministicHash(baseSeed + 4)
+    const hStyle = deterministicHash(baseSeed + 5)
+    const hJacket = deterministicHash(baseSeed + 6)
+    const hShade = deterministicHash(baseSeed + 7)
+    const hPose = deterministicHash(baseSeed + 8)
+    const hFlag = deterministicHash(baseSeed + 9)
+    const hSide = deterministicHash(baseSeed + 10) > 0.5 ? 1 : -1
+
+    const cx = (i + 0.5 + (hJitter - 0.5) * 0.24) * slotW
+    const pScale = 0.88 + hHeight * 0.2
+    const skinHex = SPECTATOR_SKIN_TONES[Math.floor(hSkin * SPECTATOR_SKIN_TONES.length) % SPECTATOR_SKIN_TONES.length]
+    const skinCss = intToCssHex(skinHex)
+    const skinShade = shiftHexColor(skinHex, -26)
+    const hairCss = CROWD_HAIR_COLORS[Math.floor(hHair * CROWD_HAIR_COLORS.length) % CROWD_HAIR_COLORS.length]
+
+    let jacketInt
+    if (clusterColor !== null) {
+      if (hJacket < 0.76) jacketInt = clusterColor
+      else if (hJacket < 0.9) jacketInt = CROWD_DARK_JACKETS[i % CROWD_DARK_JACKETS.length]
+      else jacketInt = CROWD_LIGHT_JACKETS[i % CROWD_LIGHT_JACKETS.length]
+    } else {
+      jacketInt = hJacket > 0.9 ? 0xe1062c : CROWD_NEUTRAL_JACKETS[Math.floor(hJacket * CROWD_NEUTRAL_JACKETS.length) % CROWD_NEUTRAL_JACKETS.length]
+    }
+    const delta = Math.round((hShade - 0.5) * 28)
+    const jacketCss = shiftHexColor(jacketInt, delta)
+    const jacketShade = shiftHexColor(jacketInt, delta - 32)
+    const jacketHi = shiftHexColor(jacketInt, delta + 24)
+    const flagCss = clusterColor !== null ? intToCssHex(clusterColor) : (hJacket > 0.5 ? '#e1062c' : '#f1f5f9')
+
+    const torsoTopY = baseY - (56 + (pScale - 0.88) * 34) * hScale
+    const shoulderHalfW = (28 + hJitter * 4) * s * pScale
+    const waistHalfW = shoulderHalfW * 0.84
+    const headRx = 12.5 * s * (0.94 + hHeight * 0.12)
+    const headRy = 14.5 * hScale * (0.94 + hHeight * 0.12)
+    const neckH = 9 * hScale
+    const headCy = torsoTopY - neckH - headRy * 0.78
+
+    // 1. Occasional raised cheering arm(s) & small waving team flag (drawn behind head/shoulders)
+    const isCheering = hPose > (extraFlags ? 0.72 : 0.82)
+    const hasFlag = extraFlags && hFlag > 0.83
+    if (isCheering || hasFlag) {
+      const armSide = hasFlag ? hSide : (hPose > 0.9 ? 0 : hSide)
+      const sides = armSide === 0 ? [-1, 1] : [armSide]
+      for (let k = 0; k < sides.length; k++) {
+        const dir = sides[k]
+        const sx = cx + dir * (shoulderHalfW * 0.78)
+        const sy = torsoTopY + 8 * hScale
+        const ex = sx + dir * 10 * s
+        const ey = sy - 20 * hScale
+        const hx = ex + dir * 4 * s
+        const hy = Math.max(12 * hScale, ey - 18 * hScale)
+
+        ctx.strokeStyle = jacketShade
+        ctx.lineWidth = 11 * s
+        ctx.lineCap = 'round'
+        ctx.lineJoin = 'round'
+        ctx.beginPath()
+        ctx.moveTo(sx, sy)
+        ctx.lineTo(ex, ey)
+        ctx.lineTo(hx, hy)
+        ctx.stroke()
+
+        ctx.strokeStyle = jacketCss
+        ctx.lineWidth = 8.5 * s
+        ctx.beginPath()
+        ctx.moveTo(sx, sy)
+        ctx.lineTo(ex, ey)
+        ctx.stroke()
+
+        ctx.strokeStyle = skinCss
+        ctx.lineWidth = 7 * s
+        ctx.beginPath()
+        ctx.moveTo(ex, ey)
+        ctx.lineTo(hx, hy)
+        ctx.stroke()
+
+        ctx.fillStyle = skinCss
+        ctx.beginPath()
+        ctx.arc(hx, hy, 4.6 * s, 0, Math.PI * 2)
+        ctx.fill()
+
+        if (hasFlag && k === 0) {
+          const poleTopY = Math.max(3 * hScale, hy - 28 * hScale)
+          const poleTopX = hx + dir * 5 * s
+          ctx.strokeStyle = '#1e293b'
+          ctx.lineWidth = 2.6 * s
+          ctx.beginPath()
+          ctx.moveTo(hx, hy + 2 * hScale)
+          ctx.lineTo(poleTopX, poleTopY)
+          ctx.stroke()
+
+          ctx.fillStyle = flagCss
+          ctx.beginPath()
+          ctx.moveTo(poleTopX, poleTopY)
+          ctx.lineTo(poleTopX + dir * 22 * s, poleTopY + 4 * hScale)
+          ctx.lineTo(poleTopX + dir * 18 * s, poleTopY + 16 * hScale)
+          ctx.lineTo(poleTopX, poleTopY + 14 * hScale)
+          ctx.closePath()
+          ctx.fill()
+
+          ctx.fillStyle = '#f8fafc'
+          ctx.fillRect(poleTopX + (dir > 0 ? 4 * s : -14 * s), poleTopY + 7 * hScale, 10 * s, 2.5 * hScale)
+        }
+      }
+    }
+
+    // 2. Curved shoulders & jacket/jersey torso
+    ctx.fillStyle = jacketCss
+    ctx.beginPath()
+    ctx.moveTo(cx - waistHalfW, baseY)
+    ctx.lineTo(cx - shoulderHalfW * 0.96, torsoTopY + 18 * hScale)
+    ctx.quadraticCurveTo(cx - shoulderHalfW * 0.9, torsoTopY, cx - shoulderHalfW * 0.32, torsoTopY)
+    ctx.lineTo(cx + shoulderHalfW * 0.32, torsoTopY)
+    ctx.quadraticCurveTo(cx + shoulderHalfW * 0.9, torsoTopY, cx + shoulderHalfW * 0.96, torsoTopY + 18 * hScale)
+    ctx.lineTo(cx + waistHalfW, baseY)
+    ctx.closePath()
+    ctx.fill()
+
+    // Subtle shoulder highlight & side shade for 3D readability
+    ctx.fillStyle = jacketHi
+    ctx.beginPath()
+    ctx.ellipse(cx, torsoTopY + 5 * hScale, shoulderHalfW * 0.72, 4.5 * hScale, 0, Math.PI, 0)
+    ctx.fill()
+
+    ctx.fillStyle = jacketShade
+    ctx.fillRect(cx - 2 * s, torsoTopY + 12 * hScale, 4 * s, baseY - (torsoTopY + 12 * hScale))
+
+    // Resting arms contour
+    ctx.strokeStyle = jacketShade
+    ctx.lineWidth = 3 * s
+    ctx.lineCap = 'round'
+    ctx.beginPath()
+    ctx.moveTo(cx - shoulderHalfW * 0.66, torsoTopY + 16 * hScale)
+    ctx.lineTo(cx - waistHalfW * 0.72, baseY - 2 * hScale)
+    ctx.moveTo(cx + shoulderHalfW * 0.66, torsoTopY + 16 * hScale)
+    ctx.lineTo(cx + waistHalfW * 0.72, baseY - 2 * hScale)
+    ctx.stroke()
+
+    // Collar V-neck accent
+    ctx.fillStyle = jacketShade
+    ctx.beginPath()
+    ctx.moveTo(cx - 9 * s, torsoTopY)
+    ctx.lineTo(cx, torsoTopY + 12 * hScale)
+    ctx.lineTo(cx + 9 * s, torsoTopY)
+    ctx.closePath()
+    ctx.fill()
+
+    // 3. Neck
+    ctx.fillStyle = skinShade
+    ctx.fillRect(cx - 5.5 * s, torsoTopY - neckH, 11 * s, neckH + 3 * hScale)
+
+    // 4. Rounded head + subtle ears
+    ctx.fillStyle = skinCss
+    ctx.beginPath()
+    ctx.ellipse(cx - headRx * 0.92, headCy + 1.5 * hScale, 2.8 * s, 4.2 * hScale, 0, 0, Math.PI * 2)
+    ctx.ellipse(cx + headRx * 0.92, headCy + 1.5 * hScale, 2.8 * s, 4.2 * hScale, 0, 0, Math.PI * 2)
+    ctx.fill()
+
+    ctx.fillStyle = skinCss
+    ctx.beginPath()
+    ctx.ellipse(cx, headCy, headRx, headRy, 0, 0, Math.PI * 2)
+    ctx.fill()
+
+    // Subtle chin shadow
+    ctx.fillStyle = skinShade
+    ctx.beginPath()
+    ctx.ellipse(cx, headCy + headRy * 0.56, headRx * 0.65, headRy * 0.32, 0, 0, Math.PI)
+    ctx.fill()
+
+    // 5. Distinct hair styles / baseball caps / bucket hats
+    if (hStyle < 0.28) {
+      // Short cropped hair
+      ctx.fillStyle = hairCss
+      ctx.beginPath()
+      ctx.ellipse(cx, headCy - headRy * 0.28, headRx * 1.04, headRy * 0.78, 0, Math.PI, Math.PI * 2)
+      ctx.fill()
+      ctx.fillRect(cx - headRx * 1.0, headCy - headRy * 0.34, headRx * 0.22, headRy * 0.44)
+      ctx.fillRect(cx + headRx * 0.78, headCy - headRy * 0.34, headRx * 0.22, headRy * 0.44)
+    } else if (hStyle < 0.52) {
+      // Fuller swept hair
+      ctx.fillStyle = hairCss
+      ctx.beginPath()
+      ctx.ellipse(cx, headCy - headRy * 0.22, headRx * 1.15, headRy * 0.92, 0, Math.PI * 0.92, Math.PI * 2.08)
+      ctx.fill()
+      ctx.beginPath()
+      ctx.ellipse(cx - headRx * 0.95, headCy + headRy * 0.1, headRx * 0.28, headRy * 0.65, 0.15, 0, Math.PI * 2)
+      ctx.ellipse(cx + headRx * 0.95, headCy + headRy * 0.1, headRx * 0.28, headRy * 0.65, -0.15, 0, Math.PI * 2)
+      ctx.fill()
+    } else if (hStyle < 0.68) {
+      // Hair bun / ponytail silhouette
+      ctx.fillStyle = hairCss
+      ctx.beginPath()
+      ctx.ellipse(cx, headCy - headRy * 0.3, headRx * 1.06, headRy * 0.76, 0, Math.PI, Math.PI * 2)
+      ctx.fill()
+      ctx.beginPath()
+      ctx.arc(cx + hSide * headRx * 0.55, headCy - headRy * 0.95, 5.5 * s, 0, Math.PI * 2)
+      ctx.fill()
+    } else if (hStyle < 0.9) {
+      // Baseball cap (team-colored or charcoal) with brim
+      const capCss = clusterColor !== null && hHair > 0.3 ? intToCssHex(clusterColor) : '#1e293b'
+      const capShade = clusterColor !== null && hHair > 0.3 ? shiftHexColor(clusterColor, -34) : '#0f172a'
+      ctx.fillStyle = capCss
+      ctx.beginPath()
+      ctx.ellipse(cx, headCy - headRy * 0.26, headRx * 1.08, headRy * 0.8, 0, Math.PI, Math.PI * 2)
+      ctx.fill()
+      ctx.fillStyle = capShade
+      ctx.beginPath()
+      ctx.ellipse(cx + hSide * 4 * s, headCy - headRy * 0.22, headRx * 1.25, 4.2 * hScale, 0, 0, Math.PI * 2)
+      ctx.fill()
+    } else {
+      // Bucket / sun hat
+      const hatCss = clusterColor !== null && hHair > 0.5 ? intToCssHex(clusterColor) : '#e2e8f0'
+      const hatShade = shiftHexColor(0x94a3b8, -20)
+      ctx.fillStyle = hatCss
+      ctx.beginPath()
+      ctx.ellipse(cx, headCy - headRy * 0.42, headRx * 0.98, headRy * 0.65, 0, Math.PI, Math.PI * 2)
+      ctx.fill()
+      ctx.fillStyle = hatShade
+      ctx.beginPath()
+      ctx.ellipse(cx, headCy - headRy * 0.22, headRx * 1.48, 4.0 * hScale, 0, 0, Math.PI * 2)
+      ctx.fill()
+    }
+  }
+
+  const tex = new CanvasTexture(canvas)
+  tex.colorSpace = SRGBColorSpace
+  tex.wrapS = RepeatWrapping
+  tex.wrapT = ClampToEdgeWrapping
+  tex.generateMipmaps = true
+  tex.minFilter = LinearMipmapLinearFilter
+  tex.magFilter = LinearFilter
+  tex.needsUpdate = true
+  return tex
+}
+
+function buildMergedStripGeometry(quads) {
+  const geo = new BufferGeometry()
+  const count = quads.length
+  const positions = new Float32Array(count * 12)
+  const normals = new Float32Array(count * 12)
+  const uvs = new Float32Array(count * 8)
+  const indices = new Uint32Array(count * 6)
+
+  for (let i = 0; i < count; i++) {
+    const q = quads[i]
+    const halfW = q.width * 0.5
+    const cosY = Math.cos(q.yaw)
+    const sinY = Math.sin(q.yaw)
+    const sinT = Math.sin(q.tiltX)
+    const cosT = Math.cos(q.tiltX)
+
+    // Bottom-left, bottom-right, top-right, top-left in world space
+    const vBase = i * 12
+    const topOffY = q.height * cosT
+    const topOffZ = q.height * sinT
+
+    const lx0 = -halfW
+    const lx1 = halfW
+
+    // BL
+    positions[vBase + 0] = q.x + lx0 * cosY
+    positions[vBase + 1] = q.y
+    positions[vBase + 2] = q.z - lx0 * sinY
+    // BR
+    positions[vBase + 3] = q.x + lx1 * cosY
+    positions[vBase + 4] = q.y
+    positions[vBase + 5] = q.z - lx1 * sinY
+    // TR
+    positions[vBase + 6] = q.x + lx1 * cosY + topOffZ * sinY
+    positions[vBase + 7] = q.y + topOffY
+    positions[vBase + 8] = q.z - lx1 * sinY + topOffZ * cosY
+    // TL
+    positions[vBase + 9] = q.x + lx0 * cosY + topOffZ * sinY
+    positions[vBase + 10] = q.y + topOffY
+    positions[vBase + 11] = q.z - lx0 * sinY + topOffZ * cosY
+
+    const nx = sinY * cosT
+    const ny = -sinT
+    const nz = cosY * cosT
+    for (let v = 0; v < 4; v++) {
+      normals[vBase + v * 3 + 0] = nx
+      normals[vBase + v * 3 + 1] = ny
+      normals[vBase + v * 3 + 2] = nz
+    }
+
+    const uvBase = i * 8
+    uvs[uvBase + 0] = q.u0
+    uvs[uvBase + 1] = 0
+    uvs[uvBase + 2] = q.u1
+    uvs[uvBase + 3] = 0
+    uvs[uvBase + 4] = q.u1
+    uvs[uvBase + 5] = 1
+    uvs[uvBase + 6] = q.u0
+    uvs[uvBase + 7] = 1
+
+    const vertIdx = i * 4
+    const iBase = i * 6
+    indices[iBase + 0] = vertIdx + 0
+    indices[iBase + 1] = vertIdx + 1
+    indices[iBase + 2] = vertIdx + 2
+    indices[iBase + 3] = vertIdx + 0
+    indices[iBase + 4] = vertIdx + 2
+    indices[iBase + 5] = vertIdx + 3
+  }
+
+  geo.setAttribute('position', new Float32BufferAttribute(positions, 3))
+  geo.setAttribute('normal', new Float32BufferAttribute(normals, 3))
+  geo.setAttribute('uv', new Float32BufferAttribute(uvs, 2))
+  geo.setIndex(Array.from(indices))
+  geo.computeBoundingSphere()
+  return geo
+}
+
 export function createTrackAtmosphere(circuit, options = {}) {
   const group = new Group()
   group.name = 'trackAtmosphere'
@@ -261,14 +626,12 @@ export function createTrackAtmosphere(circuit, options = {}) {
   }
 
   // ---------------------------------------------------------------------------
-  // 1. Two-tier main pit grandstand + curved corner stadiums + team-clustered crowds
+  // 1. Two-tier main pit grandstand + curved corner stadiums + alpha-cutout crowd strips
   // ---------------------------------------------------------------------------
-  const spectatorPositions = []
-  const spectatorClusterColors = []
-  const spectatorNeutralColors = []
-  const spectatorHeadClusterColors = []
-  const spectatorHeadNeutralColors = []
-  const fanFlags = []
+  const clusterQuads = Array.from({ length: TEAM_FAN_CLUSTERS.length }, () => [])
+  const lowQuads = []
+  const extraDepthQuads = Array.from({ length: TEAM_FAN_CLUSTERS.length }, () => [])
+  const seatBackTransforms = []
   const trussTransforms = []
 
   // Shared unit BoxGeometry scaled per grandstand element to minimize GPU buffers
@@ -276,6 +639,8 @@ export function createTrackAtmosphere(circuit, options = {}) {
   const tierStepDepth = 1.6
   const tierStepHeight = 0.84
   const baseElevation = 0.8
+  const tileWorldWidth = CROWD_STRIP_CONFIG.tileWorldWidth
+  const stripHeight = CROWD_STRIP_CONFIG.stripHeight
 
   for (let gsIdx = 0; gsIdx < layout.grandstands.length; gsIdx++) {
     const gs = layout.grandstands[gsIdx]
@@ -292,6 +657,23 @@ export function createTrackAtmosphere(circuit, options = {}) {
 
     const cosY = Math.cos(gs.yaw)
     const sinY = Math.sin(gs.yaw)
+    const aisleOffsets = gs.width > 30 ? [-10, 0, 10] : [-5.5, 5.5]
+
+    // Build horizontal seating bays between stair aisles
+    const bays = []
+    const halfW = gs.width * 0.5 - 0.5
+    const aisleHalfW = 0.72
+    let cursorX = -halfW
+    for (let a = 0; a < aisleOffsets.length; a++) {
+      const aLeft = aisleOffsets[a] - aisleHalfW
+      if (aLeft - cursorX > 1.2) {
+        bays.push({ x0: cursorX, x1: aLeft, sectionIdx: a })
+      }
+      cursorX = aisleOffsets[a] + aisleHalfW
+    }
+    if (halfW - cursorX > 1.2) {
+      bays.push({ x0: cursorX, x1: halfW, sectionIdx: aisleOffsets.length })
+    }
 
     // Back wall spanning full height
     const backWall = new Mesh(unitBoxGeo, concreteMat)
@@ -308,61 +690,64 @@ export function createTrackAtmosphere(circuit, options = {}) {
         stepMesh.position.set(0, y - tierStepHeight * 0.5, z)
         standGroup.add(stepMesh)
 
-        const aisleSpacing = 9.0
-        const seatStepX = 1.25
-        const numSeats = Math.floor((gs.width - 1.6) / seatStepX)
-        for (let s = 0; s < numSeats; s++) {
-          const localX = -((numSeats - 1) * seatStepX) * 0.5 + s * seatStepX
-          const modAisle = Math.abs(localX % aisleSpacing)
-          if (modAisle < 0.75 || modAisle > aisleSpacing - 0.75) continue
+        for (let b = 0; b < bays.length; b++) {
+          const bay = bays[b]
+          const segW = bay.x1 - bay.x0
+          const midX = (bay.x0 + bay.x1) * 0.5
+          const clusterIdx = ((gs.isMain ? gs.clusterIndex + bay.sectionIdx : gs.clusterIndex) % TEAM_FAN_CLUSTERS.length + TEAM_FAN_CLUSTERS.length) % TEAM_FAN_CLUSTERS.length
+          const clusterColor = TEAM_FAN_CLUSTERS[clusterIdx].color
 
-          const h = deterministicHash(gsIdx * 1000 + blockIdxBase * 200 + t * 100 + s)
-          if (h < 0.14) continue
+          const rowSeed = gsIdx * 500 + blockIdxBase * 120 + t * 23 + b * 7
+          const hOffset = deterministicHash(rowSeed + 11)
+          const hStagger = deterministicHash(rowSeed + 29)
+          const hTilt = deterministicHash(rowSeed + 43)
 
-          // Assign distinct team-fan color cluster per seating bay between aisles
-          const sectionIdx = Math.floor((localX + gs.width * 0.5) / aisleSpacing)
-          const clusterIdx = gs.isMain
-            ? (gs.clusterIndex + sectionIdx)
-            : gs.clusterIndex
-
-          const wx = gs.x + localX * cosY + z * sinY
-          const wz = gs.z - localX * sinY + z * cosY
-          const seatSeedBase = gsIdx * 1000 + blockIdxBase * 200 + t * 100 + s
-          const hYaw = deterministicHash(seatSeedBase + 17)
-          const hLeanX = deterministicHash(seatSeedBase + 31)
-          const hLeanZ = deterministicHash(seatSeedBase + 47)
-          const hHead = deterministicHash(seatSeedBase + 63)
-          const hFlag = deterministicHash(seatSeedBase + 79)
-          const teamColor = getClusterFanColor(clusterIdx, h)
-          const scaleY = 0.86 + h * 0.26
-          const yaw = gs.yaw + (hYaw - 0.5) * 0.52
-          const leanX = (hLeanX - 0.5) * 0.16
-          const leanZ = (hLeanZ - 0.5) * 0.12
-
-          spectatorPositions.push({
-            x: wx,
-            y: y + 0.32 * scaleY,
-            z: wz,
-            yaw,
-            leanX,
-            leanZ,
-            scaleY,
+          // Colored plastic stadium seat-back row behind every seating bay
+          const seatZ = z - 0.42
+          seatBackTransforms.push({
+            x: gs.x + midX * cosY + seatZ * sinY,
+            y: y + 0.23,
+            z: gs.z - midX * sinY + seatZ * cosY,
+            yaw: gs.yaw,
+            width: segW - 0.1,
+            color: clusterColor,
           })
-          spectatorClusterColors.push(teamColor)
-          spectatorNeutralColors.push(h > 0.5 ? 0x94a3b8 : 0x475569)
-          spectatorHeadClusterColors.push(getSpectatorHeadColor(teamColor, hHead))
-          spectatorHeadNeutralColors.push(getSpectatorHeadColor(0x64748b, hHead))
 
-          // Scatter a small instanced pool of thin vertical team flags (~5.5% of seats)
-          if (hFlag > 0.945) {
-            fanFlags.push({
-              x: wx + Math.sin(yaw + 0.4) * 0.26,
-              y: y + 0.95 * scaleY + 0.28,
-              z: wz + Math.cos(yaw + 0.4) * 0.26,
-              yaw: gs.yaw + (hYaw - 0.5) * 0.35,
-              leanZ: (hLeanZ - 0.5) * 0.24,
-              color: teamColor,
-            })
+          // Primary alpha-cutout crowd billboard strip facing track
+          const stripZ = z + 0.08 + (hStagger - 0.5) * 0.18
+          const wx = gs.x + midX * cosY + stripZ * sinY
+          const wz = gs.z - midX * sinY + stripZ * cosY
+          const u0 = hOffset
+          const u1 = u0 + segW / tileWorldWidth
+          const quad = {
+            x: wx,
+            y: y - 0.04,
+            z: wz,
+            yaw: gs.yaw,
+            tiltX: -0.06 - hTilt * 0.08,
+            width: segW,
+            height: stripHeight * (0.94 + hTilt * 0.1),
+            u0,
+            u1,
+          }
+          clusterQuads[clusterIdx].push(quad)
+          lowQuads.push(quad)
+
+          // Extra staggered rear depth/cheering strip on main pit grandstands (high/ultra)
+          if (gs.isMain) {
+            const depthZ = z - 0.36 + (hTilt - 0.5) * 0.12
+            const dQuad = {
+              x: gs.x + midX * cosY + depthZ * sinY,
+              y: y + 0.16,
+              z: gs.z - midX * sinY + depthZ * cosY,
+              yaw: gs.yaw,
+              tiltX: -0.04 - hStagger * 0.06,
+              width: segW,
+              height: stripHeight * 0.96,
+              u0: u0 + 0.37,
+              u1: u0 + 0.37 + segW / tileWorldWidth,
+            }
+            extraDepthQuads[clusterIdx].push(dQuad)
           }
         }
       }
@@ -393,7 +778,6 @@ export function createTrackAtmosphere(circuit, options = {}) {
     }
 
     // Stair aisles
-    const aisleOffsets = gs.width > 30 ? [-10, 0, 10] : [-5.5, 5.5]
     const aisleLen = Math.hypot(lowerDepth, gs.tiers * tierStepHeight)
     const aisleAngle = Math.atan2(gs.tiers * tierStepHeight, lowerDepth)
     for (let a = 0; a < aisleOffsets.length; a++) {
@@ -454,81 +838,111 @@ export function createTrackAtmosphere(circuit, options = {}) {
   trusses.instanceMatrix.needsUpdate = true
   group.add(trusses)
 
-  // Instanced low-poly humanoid spectators: torso/shoulders + head (+ team flags on medium+)
-  // 2 draw calls on low tier, 3 draw calls on medium/high/ultra.
-  const torsoGeo = trackGeo(new CylinderGeometry(0.28, 0.21, 0.64, 6))
-  const headGeo = trackGeo(new SphereGeometry(0.165, 7, 5))
-  const flagGeo = trackGeo(new BoxGeometry(0.30, 0.62, 0.025))
-  const specMat = trackMat(new MeshLambertMaterial({ color: 0xffffff }))
-  const headMat = trackMat(new MeshLambertMaterial({ color: 0xffffff }))
-  const flagMat = trackMat(new MeshLambertMaterial({ color: 0xffffff }))
-
-  const specCap = Math.max(1, spectatorPositions.length)
-  const spectatorTorsoMesh = new InstancedMesh(torsoGeo, specMat, specCap)
-  const spectatorHeadMesh = new InstancedMesh(headGeo, headMat, specCap)
-  const fanFlagMesh = new InstancedMesh(flagGeo, flagMat, Math.max(1, fanFlags.length))
-
-  for (let i = 0; i < spectatorPositions.length; i++) {
-    const sp = spectatorPositions[i]
-    // Torso/shoulders
-    dummy.position.set(sp.x, sp.y, sp.z)
-    dummy.rotation.set(sp.leanX, sp.yaw, sp.leanZ)
-    dummy.scale.set(1, sp.scaleY, 0.78)
+  // Colored plastic stadium seat-back rows (1 InstancedMesh draw call)
+  const seatBackGeo = trackGeo(new BoxGeometry(1, 0.46, 0.14))
+  const seatBackMat = trackMat(new MeshLambertMaterial({ color: 0xffffff }))
+  const seatBackMesh = new InstancedMesh(seatBackGeo, seatBackMat, Math.max(1, seatBackTransforms.length))
+  for (let i = 0; i < seatBackTransforms.length; i++) {
+    const sb = seatBackTransforms[i]
+    dummy.position.set(sb.x, sb.y, sb.z)
+    dummy.rotation.set(-0.08, sb.yaw, 0)
+    dummy.scale.set(sb.width, 1, 1)
     dummy.updateMatrix()
-    spectatorTorsoMesh.setMatrixAt(i, dummy.matrix)
-    tmpColor.setHex(spectatorClusterColors[i])
-    spectatorTorsoMesh.setColorAt(i, tmpColor)
-
-    // Head positioned above shoulders matching torso lean/height
-    const headDist = 0.44 * sp.scaleY
-    const hx = sp.x + Math.sin(sp.leanZ) * headDist
-    const hy = sp.y + Math.cos(sp.leanX) * Math.cos(sp.leanZ) * headDist
-    const hz = sp.z + Math.sin(sp.leanX) * headDist
-    dummy.position.set(hx, hy, hz)
-    dummy.rotation.set(sp.leanX * 0.5, sp.yaw, sp.leanZ * 0.5)
-    dummy.scale.set(1, 1.04, 1)
-    dummy.updateMatrix()
-    spectatorHeadMesh.setMatrixAt(i, dummy.matrix)
-    tmpColor.setHex(spectatorHeadClusterColors[i])
-    spectatorHeadMesh.setColorAt(i, tmpColor)
+    seatBackMesh.setMatrixAt(i, dummy.matrix)
+    tmpColor.setHex(sb.color)
+    seatBackMesh.setColorAt(i, tmpColor)
   }
-  spectatorTorsoMesh.count = spectatorPositions.length
-  spectatorHeadMesh.count = spectatorPositions.length
-  spectatorTorsoMesh.instanceMatrix.needsUpdate = true
-  spectatorHeadMesh.instanceMatrix.needsUpdate = true
-  if (spectatorTorsoMesh.instanceColor) spectatorTorsoMesh.instanceColor.needsUpdate = true
-  if (spectatorHeadMesh.instanceColor) spectatorHeadMesh.instanceColor.needsUpdate = true
+  seatBackMesh.count = seatBackTransforms.length
+  seatBackMesh.instanceMatrix.needsUpdate = true
+  if (seatBackMesh.instanceColor) seatBackMesh.instanceColor.needsUpdate = true
+  group.add(seatBackMesh)
 
-  for (let i = 0; i < fanFlags.length; i++) {
-    const fl = fanFlags[i]
-    dummy.position.set(fl.x, fl.y, fl.z)
-    dummy.rotation.set(0, fl.yaw, fl.leanZ)
-    dummy.scale.set(1, 1, 1)
-    dummy.updateMatrix()
-    fanFlagMesh.setMatrixAt(i, dummy.matrix)
-    tmpColor.setHex(fl.color)
-    fanFlagMesh.setColorAt(i, tmpColor)
-  }
-  fanFlagMesh.count = fanFlags.length
-  fanFlagMesh.instanceMatrix.needsUpdate = true
-  if (fanFlagMesh.instanceColor) fanFlagMesh.instanceColor.needsUpdate = true
+  // Procedural alpha-cutout crowd billboard strips:
+  // - low tier: 1 draw call (512x128 neutral strip)
+  // - medium/high/ultra: 5 cluster draw calls (1024x128) + staggered rear depth/flag layer
+  const crowdClusterGroup = new Group()
+  const crowdDepthGroup = new Group()
+  const crowdLowGroup = new Group()
 
-  group.add(spectatorTorsoMesh, spectatorHeadMesh, fanFlagMesh)
+  const clusterMats = []
+  let crowdLowMat = null
+  let crowdClusterBuilt = false
+  let crowdLowBuilt = false
 
-  let lastClusterMode = true
-  const applySpectatorPalette = (clustered) => {
-    if (clustered === lastClusterMode) return
-    lastClusterMode = clustered
-    const torsoPalette = clustered ? spectatorClusterColors : spectatorNeutralColors
-    const headPalette = clustered ? spectatorHeadClusterColors : spectatorHeadNeutralColors
-    for (let i = 0; i < spectatorPositions.length; i++) {
-      tmpColor.setHex(torsoPalette[i])
-      spectatorTorsoMesh.setColorAt(i, tmpColor)
-      tmpColor.setHex(headPalette[i])
-      spectatorHeadMesh.setColorAt(i, tmpColor)
+  const ensureHighCrowdStrips = () => {
+    if (crowdClusterBuilt) return
+    crowdClusterBuilt = true
+    const highCfg = CROWD_STRIP_CONFIG.medium
+    for (let c = 0; c < TEAM_FAN_CLUSTERS.length; c++) {
+      const tex = trackTex(createCrowdStripTexture({
+        width: highCfg.width,
+        height: highCfg.height,
+        clusterColor: TEAM_FAN_CLUSTERS[c].color,
+        seed: 11 + c * 17,
+        spectatorCount: CROWD_STRIP_CONFIG.spectatorCount,
+        extraFlags: highCfg.extraFlags,
+      }))
+      const mat = trackMat(new MeshLambertMaterial({
+        map: tex,
+        alphaTest: CROWD_STRIP_CONFIG.alphaTest,
+        side: DoubleSide,
+        transparent: false,
+      }))
+      clusterMats.push(mat)
+
+      if (clusterQuads[c].length > 0) {
+        const geo = trackGeo(buildMergedStripGeometry(clusterQuads[c]))
+        const mesh = new Mesh(geo, mat)
+        crowdClusterGroup.add(mesh)
+      }
+      if (extraDepthQuads[c].length > 0) {
+        const dGeo = trackGeo(buildMergedStripGeometry(extraDepthQuads[c]))
+        const dMesh = new Mesh(dGeo, mat)
+        crowdDepthGroup.add(dMesh)
+      }
     }
-    if (spectatorTorsoMesh.instanceColor) spectatorTorsoMesh.instanceColor.needsUpdate = true
-    if (spectatorHeadMesh.instanceColor) spectatorHeadMesh.instanceColor.needsUpdate = true
+  }
+
+  const ensureLowCrowdStrip = () => {
+    if (crowdLowBuilt) return
+    crowdLowBuilt = true
+    const lowCfg = CROWD_STRIP_CONFIG.low
+    const tex = trackTex(createCrowdStripTexture({
+      width: lowCfg.width,
+      height: lowCfg.height,
+      clusterColor: null,
+      seed: 99,
+      spectatorCount: CROWD_STRIP_CONFIG.spectatorCount,
+      extraFlags: lowCfg.extraFlags,
+    }))
+    crowdLowMat = trackMat(new MeshLambertMaterial({
+      map: tex,
+      alphaTest: CROWD_STRIP_CONFIG.alphaTest,
+      side: DoubleSide,
+      transparent: false,
+    }))
+    if (lowQuads.length > 0) {
+      const geo = trackGeo(buildMergedStripGeometry(lowQuads))
+      const mesh = new Mesh(geo, crowdLowMat)
+      crowdLowGroup.add(mesh)
+    }
+  }
+
+  group.add(crowdLowGroup, crowdClusterGroup, crowdDepthGroup)
+
+  const applyCrowdQuality = (tier) => {
+    const stripCfg = getCrowdStripConfig(tier)
+    if (stripCfg.clustered) {
+      ensureHighCrowdStrips()
+      crowdClusterGroup.visible = true
+      crowdDepthGroup.visible = stripCfg.extraDepth
+      crowdLowGroup.visible = false
+    } else {
+      ensureLowCrowdStrip()
+      crowdLowGroup.visible = true
+      crowdClusterGroup.visible = false
+      crowdDepthGroup.visible = false
+    }
   }
 
   // ---------------------------------------------------------------------------
@@ -1190,12 +1604,7 @@ export function createTrackAtmosphere(circuit, options = {}) {
   let canvasLedEnabled = true
   const applyQuality = (tier) => {
     const d = getAtmosphereDensity(tier)
-    const specCount = Math.max(0, Math.round(spectatorPositions.length * d.spectatorScale))
-    spectatorTorsoMesh.count = specCount
-    spectatorHeadMesh.count = specCount
-    fanFlagMesh.visible = d.clusteredCrowds
-    fanFlagMesh.count = d.clusteredCrowds ? fanFlags.length : 0
-    applySpectatorPalette(d.clusteredCrowds)
+    applyCrowdQuality(tier)
 
     canvasLedEnabled = d.canvasLedScreens
     for (let i = 0; i < ledFaceMeshes.length; i++) {

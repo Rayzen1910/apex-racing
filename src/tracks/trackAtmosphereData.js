@@ -182,6 +182,46 @@ export function getSpectatorHeadColor(teamColor, seed = 0) {
   return SPECTATOR_SKIN_TONES[idx]
 }
 
+// Quality-scaled procedural alpha-cutout crowd billboard strip configuration.
+export const CROWD_STRIP_CONFIG = Object.freeze({
+  alphaTest: 0.45,
+  spectatorCount: 15,
+  tileWorldWidth: 10.5,
+  stripHeight: 1.42,
+  low: Object.freeze({
+    width: 512,
+    height: 128,
+    clustered: false,
+    extraFlags: false,
+    extraDepth: false,
+  }),
+  medium: Object.freeze({
+    width: 1024,
+    height: 128,
+    clustered: true,
+    extraFlags: true,
+    extraDepth: false,
+  }),
+  high: Object.freeze({
+    width: 1024,
+    height: 128,
+    clustered: true,
+    extraFlags: true,
+    extraDepth: true,
+  }),
+  ultra: Object.freeze({
+    width: 1024,
+    height: 128,
+    clustered: true,
+    extraFlags: true,
+    extraDepth: true,
+  }),
+})
+
+export function getCrowdStripConfig(tier = 'medium') {
+  return CROWD_STRIP_CONFIG[tier] ?? CROWD_STRIP_CONFIG.medium
+}
+
 // Map raceSession.state to 5-light start gantry state.
 // Countdown illuminates 1..5 red lights sequentially; GO / running / paused / finished turns all 5 off.
 // Optional `out` object allows zero-allocation reuse in the render loop.

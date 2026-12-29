@@ -13,6 +13,8 @@ import {
   getClusterFanColor,
   SPECTATOR_SKIN_TONES,
   getSpectatorHeadColor,
+  CROWD_STRIP_CONFIG,
+  getCrowdStripConfig,
   computeStartLightsState,
   computeMarshalFlagState,
   formatLedScreenState,
@@ -197,6 +199,36 @@ test('team-clustered crowd colors group fans by seating block instead of confett
       matchCount >= samples * 0.75,
       `Block ${blockIdx} should have >=75% matching team color, got ${matchCount}/${samples}`
     )
+  }
+})
+
+test('crowd billboard strip config scales resolution and depth layer by quality tier', () => {
+  assert.ok(CROWD_STRIP_CONFIG.alphaTest >= 0.45 && CROWD_STRIP_CONFIG.alphaTest <= 0.55)
+  assert.ok(CROWD_STRIP_CONFIG.spectatorCount >= 14 && CROWD_STRIP_CONFIG.spectatorCount <= 16)
+  assert.ok(CROWD_STRIP_CONFIG.tileWorldWidth > 8.0)
+  assert.ok(CROWD_STRIP_CONFIG.stripHeight > 1.2)
+
+  const low = getCrowdStripConfig('low')
+  assert.equal(low.width, 512)
+  assert.equal(low.height, 128)
+  assert.equal(low.clustered, false)
+  assert.equal(low.extraFlags, false)
+  assert.equal(low.extraDepth, false)
+
+  const med = getCrowdStripConfig('medium')
+  assert.equal(med.width, 1024)
+  assert.equal(med.height, 128)
+  assert.equal(med.clustered, true)
+  assert.equal(med.extraFlags, true)
+  assert.equal(med.extraDepth, false)
+
+  for (const tier of ['high', 'ultra']) {
+    const cfg = getCrowdStripConfig(tier)
+    assert.equal(cfg.width, 1024)
+    assert.equal(cfg.height, 128)
+    assert.equal(cfg.clustered, true)
+    assert.equal(cfg.extraFlags, true)
+    assert.equal(cfg.extraDepth, true)
   }
 })
 
