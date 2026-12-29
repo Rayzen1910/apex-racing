@@ -364,6 +364,7 @@ const openMainMenu = () => {
   trackParticles.clear()
   skidmarks.clear()
   inMenu = true
+  document.body.classList.add('in-menu')
   overlays.setMenuOpen(true)
   mainMenu.show(records)
 }
@@ -388,6 +389,7 @@ const startMode = (modeId, lapCount) => {
   prevPhase = raceSession.state.phase
   updateStandings()
   inMenu = false
+  document.body.classList.remove('in-menu')
   mainMenu.hide()
   overlays.setMenuOpen(false)
 }
@@ -402,6 +404,7 @@ const overlays = createRaceOverlays(document.getElementById('overlays'), {
   },
   onMainMenu: openMainMenu,
 })
+document.body.classList.toggle('in-menu', inMenu)
 overlays.setMenuOpen(inMenu)
 const mainMenu = createMainMenu(document.getElementById('main-menu-root'), {
   initialMode: currentMode.id,
