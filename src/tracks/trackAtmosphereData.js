@@ -1,5 +1,7 @@
-// Pure-JS trackside atmosphere layout generator, density presets, and start-light mapping.
+// Pure-JS Grade 1 Grand Prix atmosphere layout generator, density presets,
+// starting-grid decal geometry, LED screen state formatter, and start-light mapping.
 // Zero Three.js, cannon-es, or DOM imports so Node unit tests can run it directly.
+import { buildGridSlots } from '../ai/gridConfig.js'
 
 export const FICTIONAL_SPONSORS = Object.freeze([
   'APEX',
@@ -12,79 +14,154 @@ export const FICTIONAL_SPONSORS = Object.freeze([
 
 export const BRAKING_DISTANCES = Object.freeze([150, 100, 50])
 
-export const GARAGE_BAY_COUNT = 8
+export const GARAGE_BAY_COUNT = 10
+
+export const PIT_SPEED_LIMIT_KMH = 80
+
+// Fictional team-fan crowd clusters (no random confetti).
+export const TEAM_FAN_CLUSTERS = Object.freeze([
+  Object.freeze({ id: 'crimson', team: 'APEX', color: 0xe1062c }),
+  Object.freeze({ id: 'emerald', team: 'VERIDIAN', color: 0x16c784 }),
+  Object.freeze({ id: 'amber', team: 'SOLARIS', color: 0xf59e0b }),
+  Object.freeze({ id: 'cyan', team: 'VALKYRIE', color: 0x38bdf8 }),
+  Object.freeze({ id: 'white', team: 'KINETIC', color: 0xf1f5f9 }),
+])
+
+// 10 fictional team-colored garage bays for the Grade 1 pit building.
+export const TEAM_GARAGE_BAYS = Object.freeze([
+  Object.freeze({ bay: 1, team: 'APEX', primary: '#e1062c', accent: '#f8fafc' }),
+  Object.freeze({ bay: 2, team: 'APEX', primary: '#e1062c', accent: '#f8fafc' }),
+  Object.freeze({ bay: 3, team: 'VELOX', primary: '#16c784', accent: '#0e1116' }),
+  Object.freeze({ bay: 4, team: 'VELOX', primary: '#16c784', accent: '#0e1116' }),
+  Object.freeze({ bay: 5, team: 'SOLARIS', primary: '#f59e0b', accent: '#181d25' }),
+  Object.freeze({ bay: 6, team: 'SOLARIS', primary: '#f59e0b', accent: '#181d25' }),
+  Object.freeze({ bay: 7, team: 'VALKYRIE', primary: '#38bdf8', accent: '#0f172a' }),
+  Object.freeze({ bay: 8, team: 'VALKYRIE', primary: '#38bdf8', accent: '#0f172a' }),
+  Object.freeze({ bay: 9, team: 'VERIDIAN', primary: '#10b981', accent: '#ecfdf5' }),
+  Object.freeze({ bay: 10, team: 'KINETIC', primary: '#f1f5f9', accent: '#f43f5e' }),
+])
 
 // Density presets for trackside atmosphere scaling.
-// 'low' stays minimal for mid-range Android; 'medium'/'high'/'ultra' unlock full detail.
+// 'low' stays minimal for mid-range Android; 'medium' unlocks CanvasTexture LEDs,
+// painted grid decals, team-clustered crowds & glass hospitality; 'high'/'ultra' unlock full stadium & skyline.
 export const ATMOSPHERE_DENSITY = Object.freeze({
   low: Object.freeze({
     tier: 'low',
-    spectatorScale: 0.28,
+    spectatorScale: 0.25,
+    clusteredCrowds: false,
+    canvasLedScreens: false,
+    gridDecals: false,
+    glassHospitality: false,
     catchFencing: false,
+    angledCatchTop: false,
     brakingBoards: false,
     marshalFlags: false,
     marshalPosts: false,
+    marshalPanels: true,
     sponsorBoards: true,
     sponsorScale: 0.45,
     tireStacks: true,
     tireStackScale: 0.5,
+    tecproBarriers: true,
+    tecproScale: 0.45,
     bridges: true,
     floodlights: true,
     floodlightScale: 0.5,
     canopyTents: false,
+    fanZoneCanopies: false,
+    skyline: false,
   }),
   medium: Object.freeze({
     tier: 'medium',
     spectatorScale: 0.72,
+    clusteredCrowds: true,
+    canvasLedScreens: true,
+    gridDecals: true,
+    glassHospitality: true,
     catchFencing: true,
+    angledCatchTop: true,
     brakingBoards: true,
     marshalFlags: true,
     marshalPosts: true,
+    marshalPanels: true,
     sponsorBoards: true,
     sponsorScale: 0.85,
     tireStacks: true,
     tireStackScale: 0.85,
+    tecproBarriers: true,
+    tecproScale: 0.85,
     bridges: true,
     floodlights: true,
     floodlightScale: 0.85,
     canopyTents: true,
+    fanZoneCanopies: false,
+    skyline: false,
   }),
   high: Object.freeze({
     tier: 'high',
     spectatorScale: 1.0,
+    clusteredCrowds: true,
+    canvasLedScreens: true,
+    gridDecals: true,
+    glassHospitality: true,
     catchFencing: true,
+    angledCatchTop: true,
     brakingBoards: true,
     marshalFlags: true,
     marshalPosts: true,
+    marshalPanels: true,
     sponsorBoards: true,
     sponsorScale: 1.0,
     tireStacks: true,
     tireStackScale: 1.0,
+    tecproBarriers: true,
+    tecproScale: 1.0,
     bridges: true,
     floodlights: true,
     floodlightScale: 1.0,
     canopyTents: true,
+    fanZoneCanopies: true,
+    skyline: true,
   }),
   ultra: Object.freeze({
     tier: 'ultra',
     spectatorScale: 1.0,
+    clusteredCrowds: true,
+    canvasLedScreens: true,
+    gridDecals: true,
+    glassHospitality: true,
     catchFencing: true,
+    angledCatchTop: true,
     brakingBoards: true,
     marshalFlags: true,
     marshalPosts: true,
+    marshalPanels: true,
     sponsorBoards: true,
     sponsorScale: 1.0,
     tireStacks: true,
     tireStackScale: 1.0,
+    tecproBarriers: true,
+    tecproScale: 1.0,
     bridges: true,
     floodlights: true,
     floodlightScale: 1.0,
     canopyTents: true,
+    fanZoneCanopies: true,
+    skyline: true,
   }),
 })
 
 export function getAtmosphereDensity(tier = 'medium') {
   return ATMOSPHERE_DENSITY[tier] ?? ATMOSPHERE_DENSITY.medium
+}
+
+// Deterministic team-fan color for a grandstand seating block.
+// ~82% wear the block's primary team color, ~18% wear neutral white/charcoal for realism.
+export function getClusterFanColor(blockIndex, seed = 0) {
+  const cluster = TEAM_FAN_CLUSTERS[((blockIndex % TEAM_FAN_CLUSTERS.length) + TEAM_FAN_CLUSTERS.length) % TEAM_FAN_CLUSTERS.length]
+  if (seed >= 0.88) return 0xf1f5f9
+  if (seed >= 0.82) return 0x334155
+  return cluster.color
 }
 
 // Map raceSession.state to 5-light start gantry state.
@@ -120,6 +197,68 @@ export function computeStartLightsState(raceState, totalCountdownSeconds = 3, ou
   return target
 }
 
+// Digital marshal panel state ('GREEN' | 'YELLOW').
+export function computeMarshalFlagState(raceState) {
+  if (!raceState) return 'GREEN'
+  if (raceState.phase === 'countdown' || raceState.phase === 'paused') return 'YELLOW'
+  if (raceState.wrongWay) return 'YELLOW'
+  return 'GREEN'
+}
+
+function formatWholeClock(totalSeconds) {
+  const sec = Math.max(0, Math.floor(Number(totalSeconds) || 0))
+  const m = Math.floor(sec / 60)
+  const s = sec % 60
+  return `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`
+}
+
+// Format giant LED timing screen content from raceSession.state.
+// `key` only changes on phase / mode / lap / leader / whole-second transitions so CanvasTexture
+// is never redrawn every frame. Optional `out` object avoids per-frame allocations.
+export function formatLedScreenState(raceState, out = null) {
+  const target = out ?? { key: '', header: '', line1: '', line2: '', status: 'GREEN' }
+  if (!raceState) {
+    target.key = 'idle'
+    target.header = 'APEX GRAND PRIX'
+    target.line1 = 'TRACK READY'
+    target.line2 = 'LIVE TIMING'
+    target.status = 'GREEN'
+    return target
+  }
+
+  const phase = String(raceState.phase ?? 'idle')
+  const mode = String(raceState.modeLabel ?? 'TIME TRIAL').toUpperCase()
+  const lap = Math.max(1, Number(raceState.currentLap) || 1)
+  const totalLaps = Math.max(lap, Number(raceState.totalLaps) || 1)
+  const wholeSec = Math.max(0, Math.floor(Number(raceState.totalTime) || 0))
+  const cdLabel = phase === 'countdown' ? String(raceState.countdownDisplay || 'READY') : ''
+
+  let leader = String(raceState.positionLabel ?? 'P1/1')
+  if (Array.isArray(raceState.standings) && raceState.standings.length > 0) {
+    const first = raceState.standings[0]
+    leader = first?.name ? `LDR ${String(first.name).toUpperCase()}` : leader
+  }
+
+  const status = computeMarshalFlagState(raceState)
+  target.key = `${phase}|${mode}|${lap}/${totalLaps}|${leader}|${wholeSec}|${cdLabel}|${status}`
+  target.header = `APEX GP  •  ${mode}`
+  if (phase === 'countdown') {
+    target.line1 = `GRID START  ${cdLabel}`
+    target.line2 = `LAPS ${totalLaps}  •  ${leader}`
+  } else if (phase === 'finished') {
+    target.line1 = 'CHEQUERED FLAG'
+    target.line2 = `${leader}  •  ${formatWholeClock(wholeSec)}`
+  } else if (phase === 'paused') {
+    target.line1 = 'SESSION PAUSED'
+    target.line2 = `LAP ${lap}/${totalLaps}  •  ${leader}`
+  } else {
+    target.line1 = `LAP ${lap}/${totalLaps}  •  ${formatWholeClock(wholeSec)}`
+    target.line2 = `${leader}  •  FLAG ${status}`
+  }
+  target.status = status
+  return target
+}
+
 export function minDistanceToCenterline(points, x, z) {
   let bestSq = Infinity
   for (let i = 0; i < points.length; i++) {
@@ -145,23 +284,20 @@ export function computeTrackCurvature(points) {
   return curvatures
 }
 
-// Compute outer edge clearance radius required so prop never overlaps Box barriers.
 function getBarrierOuterRadius(circuit) {
   return circuit.barrierOffset + (circuit.cfg?.barrierThickness ?? 1.0) * 0.5
 }
 
-// Helper to verify a prop center (x, z) with footprint radius stays strictly outside barriers.
 function isClear(points, x, z, minClearance) {
   return minDistanceToCenterline(points, x, z) >= minClearance
 }
 
-// Find top corner peaks separated by at least minSepSamples.
-function findMajorCorners(curvatures, maxCorners = 5, minSepSamples = 14) {
+function findMajorCorners(curvatures, maxCorners = 6, minSepSamples = 14) {
   const n = curvatures.length
   const candidates = []
   for (let i = 0; i < n; i++) {
     const mag = Math.abs(curvatures[i])
-    if (mag > 0.085) {
+    if (mag > 0.08) {
       candidates.push({ index: i, mag, sign: curvatures[i] >= 0 ? 1 : -1 })
     }
   }
@@ -198,72 +334,124 @@ function getArcPointBack(points, startIdx, distanceBack) {
   return { point: points[idx], index: idx }
 }
 
-export function buildAtmosphereLayout(circuit) {
+function buildCurvedStadiumBlocks(points, centerIdx, outerSide, barrierOuter, standHalfDepth, blockIdPrefix, clusterBase) {
+  const n = points.length
+  const blocks = []
+  const offsets = [-3, 0, 3]
+  const cOffset = barrierOuter + standHalfDepth + 6.8
+  for (let j = 0; j < offsets.length; j++) {
+    const idx = (centerIdx + offsets[j] + n) % n
+    const p = points[idx]
+    const x = p.x + p.nx * cOffset * outerSide
+    const z = p.z + p.nz * cOffset * outerSide
+    if (isClear(points, x, z, barrierOuter + standHalfDepth + 1.8)) {
+      const cluster = TEAM_FAN_CLUSTERS[(clusterBase + j) % TEAM_FAN_CLUSTERS.length]
+      blocks.push({
+        id: `${blockIdPrefix}-${j + 1}`,
+        x,
+        z,
+        yaw: Math.atan2(-p.nx * outerSide, -p.nz * outerSide),
+        width: 18,
+        depth: standHalfDepth * 2,
+        tiers: 6,
+        upperTiers: 0,
+        twoTier: false,
+        isMain: false,
+        clusterIndex: (clusterBase + j) % TEAM_FAN_CLUSTERS.length,
+        accentColor: cluster.color,
+      })
+    }
+  }
+  return blocks
+}
+
+export function buildAtmosphereLayout(circuit, gridSlots = null) {
   const { points, barrierOffset, halfWidth, start } = circuit
   const n = points.length
   const barrierOuter = getBarrierOuterRadius(circuit)
   const curvatures = computeTrackCurvature(points)
-  const majorCorners = findMajorCorners(curvatures, 5, 16)
+  const majorCorners = findMajorCorners(curvatures, 6, 15)
 
-  // Start/finish straight orientation (points[0] heads +Z, nx=-1, nz=0 -> side +1 is -X, side -1 is +X)
   const p0 = points[0]
   const startYaw = start.yaw
+  const resolvedSlots = Array.isArray(gridSlots) && gridSlots.length > 0
+    ? gridSlots
+    : buildGridSlots(circuit)
 
-  // 1. Multi-tier covered grandstands along main straight (+1 side) and selected corner outsides
+  // 1. Two-tier covered main pit grandstand spanning the grid (+1 side)
   const grandstands = []
-  const standHalfDepth = 7.5
-  const standWidth = 34
-  const standOffset = barrierOuter + standHalfDepth + 5.5
+  const standHalfDepth = 8.0
+  const standOffset = barrierOuter + standHalfDepth + 5.8
 
-  // Main straight grandstands (3 large covered stands along start/finish)
-  const mainStandOffsets = [-40, 0, 42]
+  const mainStandOffsets = [-42, 0, 42]
   for (let i = 0; i < mainStandOffsets.length; i++) {
     const zOff = mainStandOffsets[i]
     const x = p0.x + p0.nx * standOffset + p0.tx * zOff
     const z = p0.z + p0.nz * standOffset + p0.tz * zOff
     if (isClear(points, x, z, barrierOuter + standHalfDepth + 1.5)) {
+      const clusterIndex = i % TEAM_FAN_CLUSTERS.length
       grandstands.push({
         id: `main-grandstand-${i + 1}`,
         x,
         z,
-        yaw: Math.atan2(-p0.nx, -p0.nz), // face toward track
-        width: standWidth,
-        depth: standHalfDepth * 2,
-        tiers: 6,
-        isMain: true,
-        accentColor: i % 2 === 0 ? 0xe1062c : 0x16c784,
-      })
-    }
-  }
-
-  // Corner grandstands outside top 2 corners
-  for (let i = 0; i < Math.min(2, majorCorners.length); i++) {
-    const c = majorCorners[i]
-    const p = points[c.index]
-    const outerSide = c.sign >= 0 ? -1 : 1
-    const cOffset = barrierOuter + standHalfDepth + 6.5
-    const x = p.x + p.nx * cOffset * outerSide
-    const z = p.z + p.nz * cOffset * outerSide
-    if (isClear(points, x, z, barrierOuter + standHalfDepth + 2.0)) {
-      grandstands.push({
-        id: `corner-grandstand-${i + 1}`,
-        x,
-        z,
-        yaw: Math.atan2(-p.nx * outerSide, -p.nz * outerSide),
-        width: 26,
+        yaw: Math.atan2(-p0.nx, -p0.nz),
+        width: 38,
         depth: standHalfDepth * 2,
         tiers: 5,
-        isMain: false,
-        accentColor: i === 0 ? 0x3b82f6 : 0xf59e0b,
+        upperTiers: 4,
+        twoTier: true,
+        isMain: true,
+        clusterIndex,
+        accentColor: TEAM_FAN_CLUSTERS[clusterIndex].color,
       })
     }
   }
 
-  // 2. Pit lane complex opposite the main grandstand (side -1 on main straight)
+  // Curved/angled stadium grandstands overlooking: Turn 1, a fast sweeping corner, and the final corner.
+  const orderedByLap = [...majorCorners].sort((a, b) => a.index - b.index)
+  const turn1 = orderedByLap[0] ?? majorCorners[0]
+  const finalCorner = orderedByLap[orderedByLap.length - 1] ?? majorCorners[majorCorners.length - 1]
+  // Pick a distinct mid-lap sweeping corner
+  let sweeping = null
+  for (let i = 0; i < orderedByLap.length; i++) {
+    const c = orderedByLap[i]
+    if (c !== turn1 && c !== finalCorner && c.index > n * 0.2 && c.index < n * 0.8) {
+      sweeping = c
+      break
+    }
+  }
+  if (!sweeping && orderedByLap.length >= 2) {
+    sweeping = orderedByLap[Math.floor(orderedByLap.length * 0.5)]
+  }
+
+  const cornerTargets = [
+    { corner: turn1, prefix: 'corner-turn1-stadium', clusterBase: 0 },
+    { corner: sweeping, prefix: 'corner-sweeping-stadium', clusterBase: 2 },
+    { corner: finalCorner, prefix: 'corner-final-stadium', clusterBase: 3 },
+  ]
+  const usedCornerIndices = new Set()
+  for (let i = 0; i < cornerTargets.length; i++) {
+    const ct = cornerTargets[i]
+    if (!ct.corner || usedCornerIndices.has(ct.corner.index)) continue
+    usedCornerIndices.add(ct.corner.index)
+    const outerSide = ct.corner.sign >= 0 ? -1 : 1
+    const blocks = buildCurvedStadiumBlocks(
+      points,
+      ct.corner.index,
+      outerSide,
+      barrierOuter,
+      7.2,
+      ct.prefix,
+      ct.clusterBase
+    )
+    for (let b = 0; b < blocks.length; b++) grandstands.push(blocks[b])
+  }
+
+  // 2. Grade 1 pit building (opposite main grandstand, side -1) with 10 team-colored garage bays
   const pitSide = -1
   const pitAnchor = points[4]
-  const pitBuildingDepth = 10
-  const pitBuildingLength = 68
+  const pitBuildingDepth = 11.0
+  const pitBuildingLength = 76.0
   const pitBuildingOffset = barrierOuter + 8.5 + pitBuildingDepth * 0.5
   const pitCenterX = pitAnchor.x + pitAnchor.nx * pitBuildingOffset * pitSide
   const pitCenterZ = pitAnchor.z + pitAnchor.nz * pitBuildingOffset * pitSide
@@ -274,26 +462,27 @@ export function buildAtmosphereLayout(circuit) {
     x: pitAnchor.x + pitAnchor.nx * pitWallOffset * pitSide,
     z: pitAnchor.z + pitAnchor.nz * pitWallOffset * pitSide,
     yaw: Math.atan2(pitAnchor.tx, pitAnchor.tz),
-    length: pitBuildingLength + 12,
+    length: pitBuildingLength + 16,
     height: 1.5,
     thickness: 0.7,
   }
 
   const towerAnchor = points[8]
-  const timingTowerOffset = barrierOuter + 8.5
+  const timingTowerOffset = barrierOuter + 9.0
   const timingTower = {
     x: towerAnchor.x + towerAnchor.nx * timingTowerOffset * pitSide,
     z: towerAnchor.z + towerAnchor.nz * timingTowerOffset * pitSide,
     yaw: Math.atan2(-towerAnchor.nx * pitSide, -towerAnchor.nz * pitSide),
-    width: 7,
-    depth: 7,
-    height: 15,
+    width: 7.4,
+    depth: 7.4,
+    height: 16.5,
+    mastHeight: 4.5,
   }
 
   const canopyTents = []
   for (let i = 0; i < 4; i++) {
     const tAnchor = points[1 + i * 2]
-    const tOffset = pitBuildingOffset + pitBuildingDepth * 0.5 + 6.5
+    const tOffset = pitBuildingOffset + pitBuildingDepth * 0.5 + 7.2
     const tx = tAnchor.x + tAnchor.nx * tOffset * pitSide
     const tz = tAnchor.z + tAnchor.nz * tOffset * pitSide
     if (isClear(points, tx, tz, barrierOuter + 4.5)) {
@@ -306,14 +495,23 @@ export function buildAtmosphereLayout(circuit) {
     }
   }
 
-  // Kerbed pit-exit visual strip placed strictly on pit side outside barrier
+  // Crisp pit-lane exit blend line & pit speed-limit sign (80) strictly outside barrier
   const exitAnchor = points[10]
   const pitExitLine = {
     x: exitAnchor.x + exitAnchor.nx * (barrierOuter + 3.2) * pitSide,
     z: exitAnchor.z + exitAnchor.nz * (barrierOuter + 3.2) * pitSide,
     yaw: Math.atan2(exitAnchor.tx, exitAnchor.tz),
-    length: 26,
+    length: 30,
     width: 1.0,
+  }
+
+  const signAnchor = points[11]
+  const pitSpeedSign = {
+    x: signAnchor.x + signAnchor.nx * (barrierOuter + 2.8) * pitSide,
+    z: signAnchor.z + signAnchor.nz * (barrierOuter + 2.8) * pitSide,
+    yaw: Math.atan2(-signAnchor.nx * pitSide, -signAnchor.nz * pitSide),
+    label: String(PIT_SPEED_LIMIT_KMH),
+    limitKmh: PIT_SPEED_LIMIT_KMH,
   }
 
   const pitComplex = {
@@ -323,28 +521,82 @@ export function buildAtmosphereLayout(circuit) {
       yaw: pitYaw,
       length: pitBuildingLength,
       depth: pitBuildingDepth,
-      height: 8.5,
+      height: 9.2,
       bays: GARAGE_BAY_COUNT,
+      hasGlassSuites: true,
+      hasParapet: true,
+      hasCantilever: true,
     },
     pitWall,
     timingTower,
     canopyTents,
     pitExitLine,
+    pitSpeedSign,
   }
 
-  // 3. Overhead start/finish gantry with 5 functional red start lights
+  // 3. Painted starting grid brackets & pole-position marker (aligned strictly to gridSlots)
+  const startingGrid = resolvedSlots.map((slot, idx) => ({
+    gridIndex: slot.gridIndex ?? idx,
+    x: slot.x,
+    z: slot.z,
+    yaw: slot.yaw,
+    isPole: (slot.gridIndex ?? idx) === 0,
+    boxWidth: 2.8,
+    boxLength: 5.2,
+    bracketThickness: 0.22,
+  }))
+
+  // 4. Cantilevered start/finish gantry with 5 lights + mid-grid repeater bar
   const gantryPillarOffset = barrierOuter + 1.8
   const startGantry = {
     x: p0.x,
     z: p0.z,
     yaw: startYaw,
     span: gantryPillarOffset * 2,
-    height: 8.6,
+    height: 8.8,
     lightCount: 5,
     pillarOffset: gantryPillarOffset,
   }
 
-  // 4. Overhead fictional sponsor bridge arches (strictly clear of track & barriers)
+  const { point: repPt } = getArcPointBack(points, 0, 14)
+  const repeaterBar = {
+    x: repPt.x,
+    z: repPt.z,
+    yaw: Math.atan2(repPt.tx, repPt.tz),
+    span: gantryPillarOffset * 2,
+    height: 7.4,
+    lightCount: 5,
+    pillarOffset: gantryPillarOffset,
+  }
+
+  // 5. Giant trackside LED timing screens (3 screens, CanvasTexture updated only on change)
+  const screenIndices = [
+    { idx: 6, side: 1, label: 'MAIN' },
+    { idx: turn1 ? (turn1.index + 3) % n : Math.floor(n * 0.16), side: turn1 ? (turn1.sign >= 0 ? -1 : 1) : 1, label: 'TURN 1' },
+    { idx: Math.floor(n * 0.56), side: 1, label: 'SECTOR 2' },
+  ]
+  const ledScreens = []
+  for (let i = 0; i < screenIndices.length; i++) {
+    const cfg = screenIndices[i]
+    const sp = points[cfg.idx % n]
+    const off = barrierOuter + 4.4
+    const x = sp.x + sp.nx * off * cfg.side
+    const z = sp.z + sp.nz * off * cfg.side
+    if (isClear(points, x, z, barrierOuter + 2.6)) {
+      ledScreens.push({
+        id: `led-screen-${i + 1}`,
+        label: cfg.label,
+        x,
+        z,
+        yaw: Math.atan2(-sp.nx * cfg.side, -sp.nz * cfg.side),
+        width: 12.0,
+        height: 6.2,
+        elevation: 4.8,
+      })
+    }
+  }
+
+  // 6. Overhead fictional sponsor bridge arches (strictly clear of track & barriers)
   const bridgeIndices = [Math.floor(n * 0.32), Math.floor(n * 0.72)]
   const bridges = []
   for (let i = 0; i < bridgeIndices.length; i++) {
@@ -362,7 +614,7 @@ export function buildAtmosphereLayout(circuit) {
     })
   }
 
-  // 5. Tire barrier stacks at outer corner runoffs (red/white alternating)
+  // 7. Tire barrier stacks at outer corner runoffs (red/white alternating)
   const tireStacks = []
   for (let i = 0; i < n; i++) {
     const mag = Math.abs(curvatures[i])
@@ -382,7 +634,35 @@ export function buildAtmosphereLayout(circuit) {
     }
   }
 
-  // 6. Catch fencing panels behind barriers
+  // 8. TECPRO-style modular alternating red/white and blue/white corner barriers
+  const tecproBarriers = []
+  for (let i = 0; i < majorCorners.length; i++) {
+    const corner = majorCorners[i]
+    const useBlue = i % 2 === 1
+    const outerSide = corner.sign >= 0 ? -1 : 1
+    for (let k = -3; k <= 3; k++) {
+      const idx = (corner.index + k + n) % n
+      const p = points[idx]
+      const off = barrierOuter + 2.15
+      const x = p.x + p.nx * off * outerSide
+      const z = p.z + p.nz * off * outerSide
+      if (isClear(points, x, z, barrierOuter + 1.0)) {
+        const isWhite = (k + 3) % 2 === 1
+        tecproBarriers.push({
+          x,
+          z,
+          yaw: Math.atan2(p.tx, p.tz),
+          length: 2.6,
+          height: 1.15,
+          depth: 0.9,
+          color: isWhite ? 0xf1f5f9 : (useBlue ? 0x2563eb : 0xe1062c),
+          scheme: useBlue ? 'blue-white' : 'red-white',
+        })
+      }
+    }
+  }
+
+  // 9. Angled-top catch fencing panels behind barriers
   const catchFencePanels = []
   for (let i = 0; i < n; i += 2) {
     const p = points[i]
@@ -400,12 +680,33 @@ export function buildAtmosphereLayout(circuit) {
           yaw: Math.atan2(p.tx, p.tz),
           length: 9.5,
           height: 3.4,
+          side,
         })
       }
     }
   }
 
-  // 7. Fictional sponsor ad boards strictly outside barriers
+  // 10. Glowing digital marshal flag panels along outer debris fencing
+  const marshalPanels = []
+  for (let i = 0; i < n; i += 10) {
+    const p = points[i]
+    const side = curvatures[i] >= 0 ? -1 : 1
+    const off = barrierOuter + 1.15
+    const x = p.x + p.nx * off * side
+    const z = p.z + p.nz * off * side
+    if (isClear(points, x, z, barrierOuter + 0.6)) {
+      marshalPanels.push({
+        x,
+        z,
+        yaw: Math.atan2(-p.nx * side, -p.nz * side),
+        width: 1.4,
+        height: 1.0,
+        elevation: 4.1,
+      })
+    }
+  }
+
+  // 11. Fictional sponsor ad boards strictly outside barriers
   const sponsorBoards = []
   for (let i = 0; i < n; i += 5) {
     const p = points[i]
@@ -425,14 +726,13 @@ export function buildAtmosphereLayout(circuit) {
     }
   }
 
-  // 8. Braking distance boards (150, 100, 50) ahead of major corners
+  // 12. Braking distance boards (150, 100, 50) ahead of major corners
   const brakingBoards = []
   for (let i = 0; i < Math.min(4, majorCorners.length); i++) {
     const corner = majorCorners[i]
-    const side = corner.sign >= 0 ? -1 : 1 // outer side of approach
+    const side = corner.sign >= 0 ? -1 : 1
     for (let b = 0; b < BRAKING_DISTANCES.length; b++) {
       const dist = BRAKING_DISTANCES[b]
-      // Scaled modestly to match circuit length while remaining unmistakable
       const arcDist = dist * 0.42
       const { point: bp } = getArcPointBack(points, corner.index, arcDist)
       const off = barrierOuter + 2.5
@@ -444,13 +744,13 @@ export function buildAtmosphereLayout(circuit) {
           label: String(dist),
           x,
           z,
-          yaw: Math.atan2(-bp.tx, -bp.tz), // face oncoming driver
+          yaw: Math.atan2(-bp.tx, -bp.tz),
         })
       }
     }
   }
 
-  // 9. Marshal posts with small flag accents
+  // 13. Marshal posts with small flag accents
   const marshalPosts = []
   for (let i = 0; i < majorCorners.length; i++) {
     const corner = majorCorners[i]
@@ -469,7 +769,52 @@ export function buildAtmosphereLayout(circuit) {
     }
   }
 
-  // 10. Taller trackside floodlights around the circuit
+  // 14. White tensile Fan Zone canopy roofs behind main grandstand concourse
+  const fanZoneCanopies = []
+  const fzOffset = standOffset + standHalfDepth + 14
+  for (let i = -2; i <= 2; i++) {
+    const zOff = i * 16
+    const x = p0.x + p0.nx * fzOffset + p0.tx * zOff
+    const z = p0.z + p0.nz * fzOffset + p0.tz * zOff
+    if (isClear(points, x, z, barrierOuter + 12)) {
+      fanZoneCanopies.push({
+        x,
+        z,
+        yaw: Math.atan2(-p0.nx, -p0.nz),
+        radius: 6.0,
+        height: 4.4,
+      })
+    }
+  }
+
+  // 15. Distant low-poly circuit hotel / paddock skyline silhouette
+  const skylineBuildings = []
+  const cx = circuit.bounds.centerX
+  const cz = circuit.bounds.centerZ
+  const baseRadius = Math.max(circuit.bounds.halfX, circuit.bounds.halfZ) + 75
+  const count = 16
+  for (let i = 0; i < count; i++) {
+    const angle = (i / count) * Math.PI * 2 + 0.12
+    const r = baseRadius + ((i * 29) % 45)
+    const x = cx + Math.cos(angle) * r
+    const z = cz + Math.sin(angle) * r
+    const width = 22 + ((i * 13) % 24)
+    const depth = 16 + ((i * 11) % 18)
+    const height = 28 + ((i * 19) % 46)
+    if (isClear(points, x, z, barrierOuter + 40)) {
+      skylineBuildings.push({
+        x,
+        z,
+        yaw: -angle,
+        width,
+        depth,
+        height,
+        shade: i % 3 === 0 ? 0x1e293b : (i % 3 === 1 ? 0x263244 : 0x16202e),
+      })
+    }
+  }
+
+  // 16. Taller trackside floodlights around the circuit
   const floodlights = []
   for (let i = 0; i < n; i += 9) {
     const p = points[i]
@@ -493,13 +838,20 @@ export function buildAtmosphereLayout(circuit) {
     halfWidth,
     grandstands,
     pitComplex,
+    startingGrid,
     startGantry,
+    repeaterBar,
+    ledScreens,
     bridges,
     tireStacks,
+    tecproBarriers,
     catchFencePanels,
+    marshalPanels,
     sponsorBoards,
     brakingBoards,
     marshalPosts,
+    fanZoneCanopies,
+    skylineBuildings,
     floodlights,
   }
 }

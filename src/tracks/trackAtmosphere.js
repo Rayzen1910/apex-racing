@@ -1,4 +1,4 @@
-// Procedural Formula-style trackside atmosphere using InstancedMesh and CanvasTexture signage.
+// Procedural Grade 1 Formula Grand Prix trackside atmosphere using InstancedMesh and CanvasTexture signage.
 // Zero external or copyrighted assets. All props are placed strictly outside collision barriers.
 import {
   Group,
@@ -19,8 +19,12 @@ import {
 import {
   FICTIONAL_SPONSORS,
   BRAKING_DISTANCES,
+  TEAM_GARAGE_BAYS,
   getAtmosphereDensity,
+  getClusterFanColor,
   computeStartLightsState,
+  computeMarshalFlagState,
+  formatLedScreenState,
   buildAtmosphereLayout,
 } from './trackAtmosphereData.js'
 
@@ -32,19 +36,6 @@ const SPONSOR_PALETTES = Object.freeze({
   VERIDIAN: { bg: '#064e3b', fg: '#ecfdf5', accent: '#16c784' },
   KINETIC: { bg: '#1e1b4b', fg: '#eef2ff', accent: '#f43f5e' },
 })
-
-const SPECTATOR_COLORS = [
-  0xe1062c,
-  0xf8fafc,
-  0x38bdf8,
-  0xfacc15,
-  0x16c784,
-  0x64748b,
-  0xf97316,
-  0xa78bfa,
-  0xe2e8f0,
-  0x0f172a,
-]
 
 function makeSignTexture(width, height, drawFn) {
   const canvas = document.createElement('canvas')
@@ -60,16 +51,16 @@ function makeSignTexture(width, height, drawFn) {
 
 function createSponsorTexture(name) {
   const pal = SPONSOR_PALETTES[name] ?? SPONSOR_PALETTES.APEX
-  return makeSignTexture(512, 128, (ctx, w, h) => {
+  return makeSignTexture(256, 64, (ctx, w, h) => {
     ctx.fillStyle = pal.bg
     ctx.fillRect(0, 0, w, h)
     ctx.fillStyle = pal.accent
-    ctx.fillRect(0, 0, w, 14)
-    ctx.fillRect(0, h - 14, w, 14)
-    ctx.fillRect(0, 0, 18, h)
-    ctx.fillRect(w - 18, 0, 18, h)
+    ctx.fillRect(0, 0, w, 7)
+    ctx.fillRect(0, h - 7, w, 7)
+    ctx.fillRect(0, 0, 9, h)
+    ctx.fillRect(w - 9, 0, 9, h)
     ctx.fillStyle = pal.fg
-    ctx.font = 'bold 64px system-ui, -apple-system, sans-serif'
+    ctx.font = 'bold 32px system-ui, -apple-system, sans-serif'
     ctx.textAlign = 'center'
     ctx.textBaseline = 'middle'
     ctx.fillText(name, w * 0.5, h * 0.52)
@@ -77,96 +68,161 @@ function createSponsorTexture(name) {
 }
 
 function createBrakingTexture(label) {
-  return makeSignTexture(256, 160, (ctx, w, h) => {
+  return makeSignTexture(128, 80, (ctx, w, h) => {
     ctx.fillStyle = '#0e1116'
     ctx.fillRect(0, 0, w, h)
     ctx.strokeStyle = '#e1062c'
-    ctx.lineWidth = 12
-    ctx.strokeRect(6, 6, w - 12, h - 12)
+    ctx.lineWidth = 6
+    ctx.strokeRect(3, 3, w - 6, h - 6)
     ctx.fillStyle = '#f8fafc'
-    ctx.font = 'bold 96px system-ui, -apple-system, sans-serif'
+    ctx.font = 'bold 48px system-ui, -apple-system, sans-serif'
     ctx.textAlign = 'center'
     ctx.textBaseline = 'middle'
     ctx.fillText(label, w * 0.5, h * 0.53)
   })
 }
 
-function createGarageBayTexture(bayNum) {
-  const label = String(bayNum).padStart(2, '0')
-  return makeSignTexture(256, 192, (ctx, w, h) => {
+function createPitSpeedSignTexture(label) {
+  return makeSignTexture(128, 128, (ctx, w, h) => {
+    ctx.fillStyle = '#f8fafc'
+    ctx.fillRect(0, 0, w, h)
+    ctx.strokeStyle = '#e1062c'
+    ctx.lineWidth = 14
+    ctx.beginPath()
+    ctx.arc(w * 0.5, h * 0.5, 49, 0, Math.PI * 2)
+    ctx.stroke()
+    ctx.fillStyle = '#0e1116'
+    ctx.font = 'bold 52px system-ui, -apple-system, sans-serif'
+    ctx.textAlign = 'center'
+    ctx.textBaseline = 'middle'
+    ctx.fillText(label, w * 0.5, h * 0.52)
+  })
+}
+
+function createGarageBayTexture(bayInfo) {
+  const label = String(bayInfo.bay).padStart(2, '0')
+  return makeSignTexture(128, 96, (ctx, w, h) => {
     ctx.fillStyle = '#181d25'
     ctx.fillRect(0, 0, w, h)
-    // Header fascia with bay number
     ctx.fillStyle = '#0e1116'
-    ctx.fillRect(0, 0, w, 46)
-    ctx.fillStyle = '#e1062c'
-    ctx.fillRect(0, 44, w, 6)
+    ctx.fillRect(0, 0, w, 24)
+    ctx.fillStyle = bayInfo.primary
+    ctx.fillRect(0, 22, w, 4)
     ctx.fillStyle = '#f8fafc'
-    ctx.font = 'bold 28px system-ui, -apple-system, sans-serif'
+    ctx.font = 'bold 13px system-ui, -apple-system, sans-serif'
     ctx.textAlign = 'left'
     ctx.textBaseline = 'middle'
-    ctx.fillText(`BAY ${label}`, 16, 24)
-    ctx.fillStyle = '#16c784'
+    ctx.fillText(`BAY ${label}`, 7, 12)
+    ctx.fillStyle = bayInfo.primary
     ctx.textAlign = 'right'
-    ctx.fillText('APEX', w - 16, 24)
-    // Roller door slats
+    ctx.fillText(bayInfo.team, w - 7, 12)
+    ctx.fillStyle = bayInfo.primary
+    ctx.fillRect(5, 29, 4, h - 34)
+    ctx.fillRect(w - 9, 29, 4, h - 34)
     ctx.fillStyle = '#252c38'
-    ctx.fillRect(16, 62, w - 32, h - 72)
+    ctx.fillRect(10, 31, w - 20, h - 36)
     ctx.strokeStyle = '#334155'
-    ctx.lineWidth = 2
-    for (let y = 78; y < h - 14; y += 16) {
+    ctx.lineWidth = 1
+    for (let y = 39; y < h - 7; y += 8) {
       ctx.beginPath()
-      ctx.moveTo(18, y)
-      ctx.lineTo(w - 18, y)
+      ctx.moveTo(11, y)
+      ctx.lineTo(w - 11, y)
       ctx.stroke()
     }
   })
 }
 
 function createTowerTexture() {
-  return makeSignTexture(256, 384, (ctx, w, h) => {
+  return makeSignTexture(128, 224, (ctx, w, h) => {
     ctx.fillStyle = '#0e1116'
     ctx.fillRect(0, 0, w, h)
     ctx.fillStyle = '#e1062c'
-    ctx.fillRect(0, 0, w, 16)
+    ctx.fillRect(0, 0, w, 9)
     ctx.fillStyle = '#f8fafc'
-    ctx.font = 'bold 40px system-ui, -apple-system, sans-serif'
+    ctx.font = 'bold 21px system-ui, -apple-system, sans-serif'
     ctx.textAlign = 'center'
     ctx.textBaseline = 'middle'
-    ctx.fillText('APEX', w * 0.5, 58)
+    ctx.fillText('APEX', w * 0.5, 29)
     ctx.fillStyle = '#16c784'
-    ctx.font = 'bold 26px system-ui, -apple-system, sans-serif'
-    ctx.fillText('TIMING', w * 0.5, 98)
-    // Window bands
-    for (let row = 0; row < 4; row++) {
-      const y = 132 + row * 56
+    ctx.font = 'bold 12px system-ui, -apple-system, sans-serif'
+    ctx.fillText('RACE CONTROL', w * 0.5, 48)
+    const rows = ['P1 APEX', 'P2 VLK', 'P3 SOL', 'P4 VRD']
+    const colors = ['#e1062c', '#38bdf8', '#f59e0b', '#16c784']
+    for (let row = 0; row < rows.length; row++) {
+      const y = 68 + row * 34
       ctx.fillStyle = '#1e293b'
-      ctx.fillRect(20, y, w - 40, 38)
-      ctx.fillStyle = row % 2 === 0 ? '#38bdf8' : '#e2e8f0'
-      ctx.globalAlpha = 0.25
-      ctx.fillRect(24, y + 4, w - 48, 12)
-      ctx.globalAlpha = 1.0
+      ctx.fillRect(9, y, w - 18, 24)
+      ctx.fillStyle = colors[row]
+      ctx.fillRect(9, y, 5, 24)
+      ctx.fillStyle = '#f8fafc'
+      ctx.font = 'bold 12px ui-monospace, monospace'
+      ctx.textAlign = 'left'
+      ctx.fillText(rows[row], 19, y + 12)
     }
   })
 }
 
 function createGantryBannerTexture() {
-  return makeSignTexture(1024, 128, (ctx, w, h) => {
+  return makeSignTexture(512, 64, (ctx, w, h) => {
     ctx.fillStyle = '#0e1116'
     ctx.fillRect(0, 0, w, h)
     ctx.fillStyle = '#e1062c'
-    ctx.fillRect(0, 0, w, 12)
-    ctx.fillRect(0, h - 12, w, 12)
+    ctx.fillRect(0, 0, w, 6)
+    ctx.fillRect(0, h - 6, w, 6)
     ctx.fillStyle = '#f8fafc'
-    ctx.font = 'bold 54px system-ui, -apple-system, sans-serif'
+    ctx.font = 'bold 27px system-ui, -apple-system, sans-serif'
     ctx.textAlign = 'center'
     ctx.textBaseline = 'middle'
     ctx.fillText('APEX GRAND PRIX  •  START / FINISH', w * 0.5, h * 0.52)
   })
 }
 
+function createLedScreenCanvas() {
+  const canvas = document.createElement('canvas')
+  canvas.width = 384
+  canvas.height = 192
+  const ctx = canvas.getContext('2d')
+  const tex = new CanvasTexture(canvas)
+  tex.colorSpace = SRGBColorSpace
+  tex.needsUpdate = true
+  return { canvas, ctx, tex }
+}
+
+function drawLedScreen(ledCtx, state) {
+  const w = 384
+  const h = 192
+  const flagHex = state.status === 'YELLOW' ? '#facc15' : '#16c784'
+  ledCtx.fillStyle = '#0b0f14'
+  ledCtx.fillRect(0, 0, w, h)
+
+  ledCtx.strokeStyle = flagHex
+  ledCtx.lineWidth = 8
+  ledCtx.strokeRect(4, 4, w - 8, h - 8)
+  ledCtx.fillStyle = '#e1062c'
+  ledCtx.fillRect(8, 8, w - 16, 36)
+
+  ledCtx.fillStyle = '#f8fafc'
+  ledCtx.font = 'bold 21px system-ui, -apple-system, sans-serif'
+  ledCtx.textAlign = 'center'
+  ledCtx.textBaseline = 'middle'
+  ledCtx.fillText(state.header, w * 0.5, 26)
+
+  ledCtx.fillStyle = '#f8fafc'
+  ledCtx.font = 'bold 34px ui-monospace, monospace'
+  ledCtx.fillText(state.line1, w * 0.5, 89)
+
+  ledCtx.fillStyle = flagHex
+  ledCtx.font = 'bold 22px ui-monospace, monospace'
+  ledCtx.fillText(state.line2, w * 0.5, 138)
+
+  ledCtx.fillStyle = 'rgba(255,255,255,0.06)'
+  for (let y = 50; y < h - 10; y += 12) {
+    ledCtx.fillRect(10, y, w - 20, 2)
+  }
+}
+
 function deterministicHash(seed) {
-  let x = Math.sin(seed * 12.9898 + 78.233) * 43758.5453
+  const x = Math.sin(seed * 12.9898 + 78.233) * 43758.5453
   return x - Math.floor(x)
 }
 
@@ -182,7 +238,7 @@ export function createTrackAtmosphere(circuit, options = {}) {
   const trackMat = (m) => { materials.push(m); return m }
   const trackTex = (t) => { textures.push(t); return t }
 
-  const layout = buildAtmosphereLayout(circuit)
+  const layout = buildAtmosphereLayout(circuit, options.gridSlots ?? null)
   const dummy = new Object3D()
   const tmpColor = new Color()
 
@@ -203,14 +259,17 @@ export function createTrackAtmosphere(circuit, options = {}) {
   }
 
   // ---------------------------------------------------------------------------
-  // 1. Multi-tier covered grandstands + instanced seated spectators
+  // 1. Two-tier main pit grandstand + curved corner stadiums + team-clustered crowds
   // ---------------------------------------------------------------------------
   const spectatorPositions = []
-  const spectatorColors = []
+  const spectatorClusterColors = []
+  const spectatorNeutralColors = []
   const trussTransforms = []
 
-  const tierStepDepth = 1.65
-  const tierStepHeight = 0.82
+  // Shared unit BoxGeometry scaled per grandstand element to minimize GPU buffers
+  const unitBoxGeo = trackGeo(new BoxGeometry(1, 1, 1))
+  const tierStepDepth = 1.6
+  const tierStepHeight = 0.84
   const baseElevation = 0.8
 
   for (let gsIdx = 0; gsIdx < layout.grandstands.length; gsIdx++) {
@@ -219,95 +278,127 @@ export function createTrackAtmosphere(circuit, options = {}) {
     standGroup.position.set(gs.x, 0, gs.z)
     standGroup.rotation.y = gs.yaw
 
-    const totalDepth = gs.tiers * tierStepDepth
-    const totalHeight = baseElevation + gs.tiers * tierStepHeight
+    const lowerDepth = gs.tiers * tierStepDepth
+    const lowerHeight = baseElevation + gs.tiers * tierStepHeight
+    const upperTiers = gs.twoTier ? gs.upperTiers : 0
+    const upperHeight = upperTiers * tierStepHeight
+    const totalHeight = gs.twoTier ? lowerHeight + 2.4 + upperHeight : lowerHeight
     const accentMat = trackMat(new MeshLambertMaterial({ color: gs.accentColor }))
 
-    // Back wall
-    const backWallGeo = trackGeo(new BoxGeometry(gs.width, totalHeight + 3.0, 0.7))
-    const backWall = new Mesh(backWallGeo, concreteMat)
-    backWall.position.set(0, (totalHeight + 3.0) * 0.5, -totalDepth * 0.5 - 0.35)
+    const cosY = Math.cos(gs.yaw)
+    const sinY = Math.sin(gs.yaw)
+
+    // Back wall spanning full height
+    const backWall = new Mesh(unitBoxGeo, concreteMat)
+    backWall.scale.set(gs.width, totalHeight + 3.2, 0.75)
+    backWall.position.set(0, (totalHeight + 3.2) * 0.5, -lowerDepth * 0.5 - 0.35)
     standGroup.add(backWall)
 
-    // Stepped seating tiers
-    for (let t = 0; t < gs.tiers; t++) {
-      const y = baseElevation + t * tierStepHeight
-      const z = totalDepth * 0.5 - (t + 0.5) * tierStepDepth
-      const stepGeo = trackGeo(new BoxGeometry(gs.width, y, tierStepDepth))
-      const stepMesh = new Mesh(stepGeo, t % 2 === 0 ? concreteMat : darkSteelMat)
-      stepMesh.position.set(0, y * 0.5, z)
-      standGroup.add(stepMesh)
+    const addSeatingRows = (tierCount, startElev, zStartOffset, blockIdxBase) => {
+      for (let t = 0; t < tierCount; t++) {
+        const y = startElev + (t + 1) * tierStepHeight
+        const z = zStartOffset - (t + 0.5) * tierStepDepth
+        const stepMesh = new Mesh(unitBoxGeo, t % 2 === 0 ? concreteMat : darkSteelMat)
+        stepMesh.scale.set(gs.width, tierStepHeight, tierStepDepth)
+        stepMesh.position.set(0, y - tierStepHeight * 0.5, z)
+        standGroup.add(stepMesh)
 
-      // Collect seated spectator block positions (skip aisle gaps)
-      const aisleSpacing = 8.5
-      const seatStepX = 1.15
-      const numSeats = Math.floor((gs.width - 1.6) / seatStepX)
-      for (let s = 0; s < numSeats; s++) {
-        const localX = -((numSeats - 1) * seatStepX) * 0.5 + s * seatStepX
-        const modAisle = Math.abs(localX % aisleSpacing)
-        if (modAisle < 0.7 || modAisle > aisleSpacing - 0.7) continue
+        const aisleSpacing = 9.0
+        const seatStepX = 1.25
+        const numSeats = Math.floor((gs.width - 1.6) / seatStepX)
+        for (let s = 0; s < numSeats; s++) {
+          const localX = -((numSeats - 1) * seatStepX) * 0.5 + s * seatStepX
+          const modAisle = Math.abs(localX % aisleSpacing)
+          if (modAisle < 0.75 || modAisle > aisleSpacing - 0.75) continue
 
-        const h = deterministicHash(gsIdx * 1000 + t * 100 + s)
-        if (h < 0.14) continue // natural sparse empty seats
+          const h = deterministicHash(gsIdx * 1000 + blockIdxBase * 200 + t * 100 + s)
+          if (h < 0.14) continue
 
-        const cosY = Math.cos(gs.yaw)
-        const sinY = Math.sin(gs.yaw)
-        const localZ = z
-        const wx = gs.x + localX * cosY + localZ * sinY
-        const wz = gs.z - localX * sinY + localZ * cosY
-        spectatorPositions.push({
-          x: wx,
-          y: y + 0.42,
-          z: wz,
-          yaw: gs.yaw,
-          scaleY: 0.85 + h * 0.35,
-        })
-        spectatorColors.push(SPECTATOR_COLORS[Math.floor(h * SPECTATOR_COLORS.length) % SPECTATOR_COLORS.length])
+          // Assign distinct team-fan color cluster per seating bay between aisles
+          const sectionIdx = Math.floor((localX + gs.width * 0.5) / aisleSpacing)
+          const clusterIdx = gs.isMain
+            ? (gs.clusterIndex + sectionIdx)
+            : gs.clusterIndex
+
+          const wx = gs.x + localX * cosY + z * sinY
+          const wz = gs.z - localX * sinY + z * cosY
+          spectatorPositions.push({
+            x: wx,
+            y: y + 0.38,
+            z: wz,
+            yaw: gs.yaw,
+            scaleY: 0.85 + h * 0.32,
+          })
+          spectatorClusterColors.push(getClusterFanColor(clusterIdx, h))
+          spectatorNeutralColors.push(h > 0.5 ? 0x94a3b8 : 0x475569)
+        }
       }
     }
 
-    // Stair aisles (3 vertical strips climbing the tiers)
-    const aisleOffsets = gs.width > 30 ? [-9, 0, 9] : [-6.5, 6.5]
-    const aisleLen = Math.hypot(totalDepth, gs.tiers * tierStepHeight)
-    const aisleAngle = Math.atan2(gs.tiers * tierStepHeight, totalDepth)
-    const aisleGeo = trackGeo(new BoxGeometry(1.1, 0.22, aisleLen))
+    // Lower deck solid base block + seating tiers
+    const baseFill = new Mesh(unitBoxGeo, concreteMat)
+    baseFill.scale.set(gs.width, baseElevation, lowerDepth)
+    baseFill.position.set(0, baseElevation * 0.5, 0)
+    standGroup.add(baseFill)
+    addSeatingRows(gs.tiers, baseElevation, lowerDepth * 0.5, 0)
+
+    // Upper concourse balcony & second tier (main pit grandstand)
+    if (gs.twoTier && upperTiers > 0) {
+      const upperDeckY = lowerHeight + 2.2
+      const upperDeckDepth = upperTiers * tierStepDepth + 1.2
+      const balcony = new Mesh(unitBoxGeo, darkSteelMat)
+      balcony.scale.set(gs.width + 0.8, 0.55, upperDeckDepth)
+      balcony.position.set(0, upperDeckY - 0.28, -lowerDepth * 0.5 + upperDeckDepth * 0.5)
+      standGroup.add(balcony)
+
+      const midFascia = new Mesh(unitBoxGeo, accentMat)
+      midFascia.scale.set(gs.width + 0.9, 0.52, 0.32)
+      midFascia.position.set(0, upperDeckY - 0.22, -lowerDepth * 0.5 + upperDeckDepth + 0.08)
+      standGroup.add(midFascia)
+
+      addSeatingRows(upperTiers, upperDeckY, -lowerDepth * 0.5 + upperTiers * tierStepDepth, 1)
+    }
+
+    // Stair aisles
+    const aisleOffsets = gs.width > 30 ? [-10, 0, 10] : [-5.5, 5.5]
+    const aisleLen = Math.hypot(lowerDepth, gs.tiers * tierStepHeight)
+    const aisleAngle = Math.atan2(gs.tiers * tierStepHeight, lowerDepth)
     for (let a = 0; a < aisleOffsets.length; a++) {
-      const aisle = new Mesh(aisleGeo, stairMat)
+      const aisle = new Mesh(unitBoxGeo, stairMat)
+      aisle.scale.set(1.05, 0.2, aisleLen)
       aisle.position.set(aisleOffsets[a], baseElevation + gs.tiers * tierStepHeight * 0.5 + 0.12, 0)
       aisle.rotation.x = aisleAngle
       standGroup.add(aisle)
     }
 
-    // Sloped overhanging roof + motorsport accent fascia
-    const roofGeo = trackGeo(new BoxGeometry(gs.width + 1.4, 0.45, totalDepth + 3.2))
-    const roof = new Mesh(roofGeo, roofMat)
-    roof.position.set(0, totalHeight + 3.2, 0.8)
+    // Cantilevered overhanging roof + motorsport accent fascia
+    const roof = new Mesh(unitBoxGeo, roofMat)
+    roof.scale.set(gs.width + 1.6, 0.5, lowerDepth + 3.8)
+    roof.position.set(0, totalHeight + 3.3, 1.1)
     roof.rotation.x = 0.08
     standGroup.add(roof)
 
-    const fasciaGeo = trackGeo(new BoxGeometry(gs.width + 1.5, 0.65, 0.35))
-    const fascia = new Mesh(fasciaGeo, accentMat)
-    fascia.position.set(0, totalHeight + 2.8, totalDepth * 0.5 + 2.2)
+    const fascia = new Mesh(unitBoxGeo, accentMat)
+    fascia.scale.set(gs.width + 1.7, 0.72, 0.38)
+    fascia.position.set(0, totalHeight + 2.85, lowerDepth * 0.5 + 2.75)
     standGroup.add(fascia)
 
     // Front safety railing bar
-    const railGeo = trackGeo(new BoxGeometry(gs.width, 0.2, 0.2))
-    const rail = new Mesh(railGeo, lightSteelMat)
-    rail.position.set(0, baseElevation + 0.9, totalDepth * 0.5)
+    const rail = new Mesh(unitBoxGeo, lightSteelMat)
+    rail.scale.set(gs.width, 0.2, 0.2)
+    rail.position.set(0, baseElevation + 0.9, lowerDepth * 0.5)
     standGroup.add(rail)
 
     // Record steel support trusses for single InstancedMesh
     const pillarCount = Math.max(3, Math.floor(gs.width / 8.5))
-    const cosY = Math.cos(gs.yaw)
-    const sinY = Math.sin(gs.yaw)
     for (let p = 0; p < pillarCount; p++) {
       const lx = -gs.width * 0.46 + (p / (pillarCount - 1)) * (gs.width * 0.92)
-      const lz = -totalDepth * 0.45
+      const lz = -lowerDepth * 0.45
       trussTransforms.push({
         x: gs.x + lx * cosY + lz * sinY,
-        y: (totalHeight + 3.1) * 0.5,
+        y: (totalHeight + 3.2) * 0.5,
         z: gs.z - lx * sinY + lz * cosY,
-        h: totalHeight + 3.1,
+        h: totalHeight + 3.2,
         yaw: gs.yaw,
       })
     }
@@ -341,7 +432,7 @@ export function createTrackAtmosphere(circuit, options = {}) {
     dummy.scale.set(1, sp.scaleY, 1)
     dummy.updateMatrix()
     spectatorMesh.setMatrixAt(i, dummy.matrix)
-    tmpColor.setHex(spectatorColors[i])
+    tmpColor.setHex(spectatorClusterColors[i])
     spectatorMesh.setColorAt(i, tmpColor)
   }
   spectatorMesh.count = spectatorPositions.length
@@ -349,10 +440,22 @@ export function createTrackAtmosphere(circuit, options = {}) {
   if (spectatorMesh.instanceColor) spectatorMesh.instanceColor.needsUpdate = true
   group.add(spectatorMesh)
 
+  let lastClusterMode = true
+  const applySpectatorPalette = (clustered) => {
+    if (clustered === lastClusterMode) return
+    lastClusterMode = clustered
+    const palette = clustered ? spectatorClusterColors : spectatorNeutralColors
+    for (let i = 0; i < spectatorPositions.length; i++) {
+      tmpColor.setHex(palette[i])
+      spectatorMesh.setColorAt(i, tmpColor)
+    }
+    if (spectatorMesh.instanceColor) spectatorMesh.instanceColor.needsUpdate = true
+  }
+
   // ---------------------------------------------------------------------------
-  // 2. Pit lane complex (opposite main grandstand)
+  // 2. Grade 1 pit building (10 team bays, glass hospitality, rooftop parapet, timing tower, speed sign)
   // ---------------------------------------------------------------------------
-  const { building, pitWall, timingTower, canopyTents, pitExitLine } = layout.pitComplex
+  const { building, pitWall, timingTower, canopyTents, pitExitLine, pitSpeedSign } = layout.pitComplex
   const pitGroup = new Group()
   pitGroup.position.set(building.x, 0, building.z)
   pitGroup.rotation.y = building.yaw
@@ -363,32 +466,41 @@ export function createTrackAtmosphere(circuit, options = {}) {
   pitBody.position.set(0, building.height * 0.5, 0)
   pitGroup.add(pitBody)
 
-  // Roof deck & upper hospitality glass band
-  const pitRoofGeo = trackGeo(new BoxGeometry(building.length + 1.4, 0.6, building.depth + 1.6))
+  // Cantilevered upper-deck roof overhang
+  const pitRoofGeo = trackGeo(new BoxGeometry(building.length + 2.2, 0.65, building.depth + 3.0))
   const pitRoof = new Mesh(pitRoofGeo, roofMat)
-  pitRoof.position.set(0, building.height + 0.3, 0.2)
+  pitRoof.position.set(0, building.height + 0.32, 0.9)
   pitGroup.add(pitRoof)
 
-  const pitTrimGeo = trackGeo(new BoxGeometry(building.length + 1.5, 0.45, 0.3))
-  const pitTrim = new Mesh(pitTrimGeo, redAccentMat)
-  pitTrim.position.set(0, building.height + 0.1, building.depth * 0.5 + 0.85)
-  pitGroup.add(pitTrim)
+  // Rooftop parapet accent trim
+  const parapetGeo = trackGeo(new BoxGeometry(building.length + 2.3, 0.58, 0.35))
+  const parapet = new Mesh(parapetGeo, redAccentMat)
+  parapet.position.set(0, building.height + 0.85, building.depth * 0.5 + 2.25)
+  pitGroup.add(parapet)
 
-  const glassBandMat = trackMat(new MeshStandardMaterial({ color: 0x1e293b, metalness: 0.4, roughness: 0.25 }))
-  const glassBandGeo = trackGeo(new BoxGeometry(building.length - 1.5, 2.2, 0.2))
+  // Upper-deck hospitality glass suites (gated on medium+ for mobile perf)
+  const glassBandMat = trackMat(new MeshStandardMaterial({
+    color: 0x0f172a,
+    emissive: 0x1e3a5f,
+    emissiveIntensity: 0.35,
+    metalness: 0.55,
+    roughness: 0.18,
+  }))
+  const glassBandGeo = trackGeo(new BoxGeometry(building.length - 1.6, 2.5, 0.24))
   const glassBand = new Mesh(glassBandGeo, glassBandMat)
-  glassBand.position.set(0, building.height - 2.0, building.depth * 0.5 + 0.08)
+  glassBand.position.set(0, building.height - 2.15, building.depth * 0.5 + 0.14)
   pitGroup.add(glassBand)
 
-  // Numbered garage bays along front facade
-  const bayWidth = (building.length - 4.0) / building.bays
-  const bayGeo = trackGeo(new PlaneGeometry(bayWidth - 0.8, 4.2))
-  for (let b = 0; b < building.bays; b++) {
-    const tex = trackTex(createGarageBayTexture(b + 1))
+  // 10 fictional team-colored garage bays along front facade
+  const bayCount = Math.min(building.bays, TEAM_GARAGE_BAYS.length)
+  const bayWidth = (building.length - 3.6) / bayCount
+  const bayGeo = trackGeo(new PlaneGeometry(bayWidth - 0.55, 4.4))
+  for (let b = 0; b < bayCount; b++) {
+    const tex = trackTex(createGarageBayTexture(TEAM_GARAGE_BAYS[b]))
     const mat = trackMat(new MeshBasicMaterial({ map: tex }))
     const bay = new Mesh(bayGeo, mat)
-    const lx = -building.length * 0.5 + 2.0 + bayWidth * (b + 0.5)
-    bay.position.set(lx, 2.15, building.depth * 0.5 + 0.12)
+    const lx = -building.length * 0.5 + 1.8 + bayWidth * (b + 0.5)
+    bay.position.set(lx, 2.25, building.depth * 0.5 + 0.16)
     pitGroup.add(bay)
   }
   group.add(pitGroup)
@@ -400,7 +512,7 @@ export function createTrackAtmosphere(circuit, options = {}) {
   pitWallMesh.rotation.y = pitWall.yaw
   group.add(pitWallMesh)
 
-  // Timing tower / race control box
+  // Race-control timing tower with telemetry mast
   const towerGroup = new Group()
   towerGroup.position.set(timingTower.x, 0, timingTower.z)
   towerGroup.rotation.y = timingTower.yaw
@@ -411,11 +523,14 @@ export function createTrackAtmosphere(circuit, options = {}) {
   const towerMesh = new Mesh(towerBodyGeo, towerMaterials)
   towerMesh.position.set(0, timingTower.height * 0.5, 0)
   towerGroup.add(towerMesh)
-  // Observation cap
-  const towerCapGeo = trackGeo(new BoxGeometry(timingTower.width + 1.2, 0.7, timingTower.depth + 1.2))
+  const towerCapGeo = trackGeo(new BoxGeometry(timingTower.width + 1.4, 0.75, timingTower.depth + 1.4))
   const towerCap = new Mesh(towerCapGeo, redAccentMat)
-  towerCap.position.set(0, timingTower.height + 0.35, 0)
+  towerCap.position.set(0, timingTower.height + 0.38, 0)
   towerGroup.add(towerCap)
+  const mastGeo = trackGeo(new CylinderGeometry(0.08, 0.14, timingTower.mastHeight, 6))
+  const mast = new Mesh(mastGeo, lightSteelMat)
+  mast.position.set(0, timingTower.height + 0.75 + timingTower.mastHeight * 0.5, 0)
+  towerGroup.add(mast)
   group.add(towerGroup)
 
   // Paddock canopy tents (instanced roofs + legs)
@@ -455,15 +570,73 @@ export function createTrackAtmosphere(circuit, options = {}) {
   }
   group.add(canopyGroup)
 
-  // Kerbed pit-exit visual strip (strictly outside barrier on pit side)
+  // Crisp pit-lane exit blend line + pit speed-limit sign (80)
   const exitStripGeo = trackGeo(new BoxGeometry(pitExitLine.width, 0.08, pitExitLine.length))
   const exitStrip = new Mesh(exitStripGeo, whiteMat)
   exitStrip.position.set(pitExitLine.x, 0.04, pitExitLine.z)
   exitStrip.rotation.y = pitExitLine.yaw
   group.add(exitStrip)
 
+  const speedSignGroup = new Group()
+  speedSignGroup.position.set(pitSpeedSign.x, 0, pitSpeedSign.z)
+  speedSignGroup.rotation.y = pitSpeedSign.yaw
+  const signPoleGeo = trackGeo(new CylinderGeometry(0.08, 0.08, 3.0, 6))
+  const signPole = new Mesh(signPoleGeo, lightSteelMat)
+  signPole.position.set(0, 1.5, 0)
+  const signFaceTex = trackTex(createPitSpeedSignTexture(pitSpeedSign.label))
+  const signFaceMat = trackMat(new MeshBasicMaterial({ map: signFaceTex }))
+  const signFaceGeo = trackGeo(new BoxGeometry(1.3, 1.3, 0.1))
+  const signFace = new Mesh(signFaceGeo, [darkSteelMat, darkSteelMat, darkSteelMat, darkSteelMat, signFaceMat, signFaceMat])
+  signFace.position.set(0, 3.2, 0)
+  speedSignGroup.add(signPole, signFace)
+  group.add(speedSignGroup)
+
   // ---------------------------------------------------------------------------
-  // 3. Overhead start/finish gantry with 5 functional red start lights
+  // 3. Painted starting grid bracket markings & pole-position marker
+  // ---------------------------------------------------------------------------
+  const gridDecalGroup = new Group()
+  const bracketMat = trackMat(new MeshBasicMaterial({ color: 0xf8fafc }))
+  const poleMat = trackMat(new MeshBasicMaterial({ color: 0xe1062c }))
+  const lineH = 0.025
+  const yDecal = 0.032
+  for (let i = 0; i < layout.startingGrid.length; i++) {
+    const slot = layout.startingGrid[i]
+    const slotG = new Group()
+    slotG.position.set(slot.x, yDecal, slot.z)
+    slotG.rotation.y = slot.yaw
+
+    const halfW = slot.boxWidth * 0.5
+    const t = slot.bracketThickness
+    const useMat = slot.isPole ? poleMat : bracketMat
+
+    // Front stop bar
+    const frontGeo = trackGeo(new BoxGeometry(slot.boxWidth + t, lineH, t))
+    const frontBar = new Mesh(frontGeo, useMat)
+    frontBar.position.set(0, 0, slot.boxLength * 0.5)
+    slotG.add(frontBar)
+
+    // Left & right bracket arms pointing backward
+    const sideGeo = trackGeo(new BoxGeometry(t, lineH, slot.boxLength * 0.55))
+    const leftArm = new Mesh(sideGeo, bracketMat)
+    leftArm.position.set(-halfW, 0, slot.boxLength * 0.22)
+    const rightArm = new Mesh(sideGeo, bracketMat)
+    rightArm.position.set(halfW, 0, slot.boxLength * 0.22)
+    slotG.add(leftArm, rightArm)
+
+    // Pole-position chevron marker bar
+    if (slot.isPole) {
+      const poleBarGeo = trackGeo(new BoxGeometry(slot.boxWidth * 0.72, lineH, 0.38))
+      const poleBar = new Mesh(poleBarGeo, poleMat)
+      poleBar.position.set(0, 0.002, slot.boxLength * 0.5 + 0.55)
+      slotG.add(poleBar)
+    }
+
+    gridDecalGroup.add(slotG)
+  }
+  group.add(gridDecalGroup)
+
+  // ---------------------------------------------------------------------------
+  // 4. Cantilevered start/finish gantry (5 red lights) + mid-grid repeater bar
   // ---------------------------------------------------------------------------
   const sg = layout.startGantry
   const gantryGroup = new Group()
@@ -482,7 +655,6 @@ export function createTrackAtmosphere(circuit, options = {}) {
   trussBeam.position.set(0, sg.height - 0.5, 0)
   gantryGroup.add(trussBeam)
 
-  // Banner facing both directions
   const bannerTex = trackTex(createGantryBannerTexture())
   const bannerMat = trackMat(new MeshBasicMaterial({ map: bannerTex }))
   const bannerGeo = trackGeo(new PlaneGeometry(sg.span - 2.0, 1.6))
@@ -493,13 +665,11 @@ export function createTrackAtmosphere(circuit, options = {}) {
   bannerBack.position.set(0, sg.height - 0.5, 0.72)
   gantryGroup.add(bannerFront, bannerBack)
 
-  // Top red accent strip
   const topStripGeo = trackGeo(new BoxGeometry(sg.span + 1.3, 0.35, 1.45))
   const topStrip = new Mesh(topStripGeo, redAccentMat)
   topStrip.position.set(0, sg.height + 0.55, 0)
   gantryGroup.add(topStrip)
 
-  // 5-light start gantry housing hanging below main beam (facing drivers approaching +Z)
   const lightBoxGeo = trackGeo(new BoxGeometry(8.6, 1.7, 0.9))
   const lightBox = new Mesh(lightBoxGeo, darkSteelMat)
   lightBox.position.set(0, sg.height - 2.35, 0)
@@ -518,7 +688,6 @@ export function createTrackAtmosphere(circuit, options = {}) {
     }))
     startLightMaterials.push(mat)
 
-    // Mount lenses on both sides so camera sees lights from front or rear
     for (const zSide of [-0.46, 0.46]) {
       const lens = new Mesh(lensGeo, mat)
       lens.rotation.x = Math.PI * 0.5
@@ -526,7 +695,6 @@ export function createTrackAtmosphere(circuit, options = {}) {
       gantryGroup.add(lens)
     }
   }
-  // Subtle GO green indicator bar underneath housing
   const goBarMat = trackMat(new MeshStandardMaterial({
     color: 0x0b2619,
     emissive: 0x16c784,
@@ -537,11 +705,74 @@ export function createTrackAtmosphere(circuit, options = {}) {
   const goBar = new Mesh(goBarGeo, goBarMat)
   goBar.position.set(0, sg.height - 3.3, 0)
   gantryGroup.add(goBar)
-
   group.add(gantryGroup)
 
+  // Mid-grid repeater bar sharing the same 5 light materials & GO bar material
+  const rb = layout.repeaterBar
+  const repeaterGroup = new Group()
+  repeaterGroup.position.set(rb.x, 0, rb.z)
+  repeaterGroup.rotation.y = rb.yaw
+  const repPillarGeo = trackGeo(new BoxGeometry(0.55, rb.height, 0.55))
+  const repL = new Mesh(repPillarGeo, darkSteelMat)
+  repL.position.set(-rb.pillarOffset, rb.height * 0.5, 0)
+  const repR = new Mesh(repPillarGeo, darkSteelMat)
+  repR.position.set(rb.pillarOffset, rb.height * 0.5, 0)
+  const repBeamGeo = trackGeo(new BoxGeometry(rb.span + 0.6, 0.55, 0.55))
+  const repBeam = new Mesh(repBeamGeo, darkSteelMat)
+  repBeam.position.set(0, rb.height - 0.3, 0)
+  const repBoxGeo = trackGeo(new BoxGeometry(6.6, 1.15, 0.6))
+  const repBox = new Mesh(repBoxGeo, darkSteelMat)
+  repBox.position.set(0, rb.height - 1.1, 0)
+  repeaterGroup.add(repL, repR, repBeam, repBox)
+  const repLensGeo = trackGeo(new CylinderGeometry(0.28, 0.28, 0.12, 12))
+  for (let i = 0; i < 5; i++) {
+    const lx = -2.2 + i * 1.1
+    for (const zSide of [-0.32, 0.32]) {
+      const rl = new Mesh(repLensGeo, startLightMaterials[i])
+      rl.rotation.x = Math.PI * 0.5
+      rl.position.set(lx, rb.height - 1.1, zSide)
+      repeaterGroup.add(rl)
+    }
+  }
+  const repGoGeo = trackGeo(new BoxGeometry(5.6, 0.16, 0.64))
+  const repGo = new Mesh(repGoGeo, goBarMat)
+  repGo.position.set(0, rb.height - 1.76, 0)
+  repeaterGroup.add(repGo)
+  group.add(repeaterGroup)
+
   // ---------------------------------------------------------------------------
-  // 4. Overhead fictional sponsor bridge arches
+  // 5. Giant trackside LED timing screens (CanvasTexture updated only on change)
+  // ---------------------------------------------------------------------------
+  const ledBundle = createLedScreenCanvas()
+  trackTex(ledBundle.tex)
+  const ledScreenMat = trackMat(new MeshBasicMaterial({ map: ledBundle.tex }))
+  const ledFallbackMat = trackMat(new MeshBasicMaterial({ color: 0x0f172a }))
+  const ledFaceMeshes = []
+  const ledScreensGroup = new Group()
+  for (let i = 0; i < layout.ledScreens.length; i++) {
+    const sc = layout.ledScreens[i]
+    const scG = new Group()
+    scG.position.set(sc.x, 0, sc.z)
+    scG.rotation.y = sc.yaw
+    const postGeo = trackGeo(new BoxGeometry(0.55, sc.elevation, 0.55))
+    const pL = new Mesh(postGeo, darkSteelMat)
+    pL.position.set(-sc.width * 0.32, sc.elevation * 0.5, 0)
+    const pR = new Mesh(postGeo, darkSteelMat)
+    pR.position.set(sc.width * 0.32, sc.elevation * 0.5, 0)
+    const housingGeo = trackGeo(new BoxGeometry(sc.width + 0.8, sc.height + 0.8, 0.6))
+    const housing = new Mesh(housingGeo, darkSteelMat)
+    housing.position.set(0, sc.elevation + sc.height * 0.5, 0)
+    const faceGeo = trackGeo(new PlaneGeometry(sc.width, sc.height))
+    const face = new Mesh(faceGeo, ledScreenMat)
+    face.position.set(0, sc.elevation + sc.height * 0.5, 0.32)
+    ledFaceMeshes.push(face)
+    scG.add(pL, pR, housing, face)
+    ledScreensGroup.add(scG)
+  }
+  group.add(ledScreensGroup)
+
+  // ---------------------------------------------------------------------------
+  // 6. Overhead fictional sponsor bridge arches
   // ---------------------------------------------------------------------------
   const bridgesGroup = new Group()
   for (let i = 0; i < layout.bridges.length; i++) {
@@ -577,7 +808,7 @@ export function createTrackAtmosphere(circuit, options = {}) {
   group.add(bridgesGroup)
 
   // ---------------------------------------------------------------------------
-  // 5. Tire barrier stacks (red/white alternating, InstancedMesh)
+  // 7. Tire barrier stacks + TECPRO-style modular corner barriers (InstancedMesh)
   // ---------------------------------------------------------------------------
   const tireGeo = trackGeo(new CylinderGeometry(0.45, 0.45, 1.35, 8))
   const tireMat = trackMat(new MeshLambertMaterial({ color: 0xffffff }))
@@ -604,8 +835,26 @@ export function createTrackAtmosphere(circuit, options = {}) {
   if (tireMesh.instanceColor) tireMesh.instanceColor.needsUpdate = true
   group.add(tireMesh)
 
+  const tecproGeo = trackGeo(new BoxGeometry(0.9, 1.15, 2.55))
+  const tecproMat = trackMat(new MeshLambertMaterial({ color: 0xffffff }))
+  const tecproMesh = new InstancedMesh(tecproGeo, tecproMat, Math.max(1, layout.tecproBarriers.length))
+  for (let i = 0; i < layout.tecproBarriers.length; i++) {
+    const tb = layout.tecproBarriers[i]
+    dummy.position.set(tb.x, tb.height * 0.5, tb.z)
+    dummy.rotation.set(0, tb.yaw, 0)
+    dummy.scale.set(1, 1, 1)
+    dummy.updateMatrix()
+    tecproMesh.setMatrixAt(i, dummy.matrix)
+    tmpColor.setHex(tb.color)
+    tecproMesh.setColorAt(i, tmpColor)
+  }
+  tecproMesh.count = layout.tecproBarriers.length
+  tecproMesh.instanceMatrix.needsUpdate = true
+  if (tecproMesh.instanceColor) tecproMesh.instanceColor.needsUpdate = true
+  group.add(tecproMesh)
+
   // ---------------------------------------------------------------------------
-  // 6. Catch fencing panels (thin steel posts + semi-transparent dark mesh)
+  // 8. Angled-top catch fencing + glowing digital marshal flag panels
   // ---------------------------------------------------------------------------
   const fenceGeo = trackGeo(new BoxGeometry(0.08, 3.4, 9.2))
   const fenceMat = trackMat(new MeshBasicMaterial({
@@ -617,6 +866,8 @@ export function createTrackAtmosphere(circuit, options = {}) {
   const fenceMesh = new InstancedMesh(fenceGeo, fenceMat, Math.max(1, layout.catchFencePanels.length))
   const fencePostGeo = trackGeo(new BoxGeometry(0.16, 3.7, 0.16))
   const fencePosts = new InstancedMesh(fencePostGeo, lightSteelMat, Math.max(1, layout.catchFencePanels.length))
+  const fenceTopGeo = trackGeo(new BoxGeometry(0.08, 1.1, 9.2))
+  const fenceTops = new InstancedMesh(fenceTopGeo, fenceMat, Math.max(1, layout.catchFencePanels.length))
   for (let i = 0; i < layout.catchFencePanels.length; i++) {
     const fp = layout.catchFencePanels[i]
     dummy.position.set(fp.x, 1.85, fp.z)
@@ -625,15 +876,47 @@ export function createTrackAtmosphere(circuit, options = {}) {
     dummy.updateMatrix()
     fenceMesh.setMatrixAt(i, dummy.matrix)
     fencePosts.setMatrixAt(i, dummy.matrix)
+
+    // Angled top return leaning safely outward
+    dummy.position.set(fp.x, 3.85, fp.z)
+    dummy.rotation.set(0, fp.yaw, fp.side * 0.55)
+    dummy.updateMatrix()
+    fenceTops.setMatrixAt(i, dummy.matrix)
   }
   fenceMesh.count = layout.catchFencePanels.length
   fencePosts.count = layout.catchFencePanels.length
+  fenceTops.count = layout.catchFencePanels.length
   fenceMesh.instanceMatrix.needsUpdate = true
   fencePosts.instanceMatrix.needsUpdate = true
-  group.add(fenceMesh, fencePosts)
+  fenceTops.instanceMatrix.needsUpdate = true
+  group.add(fenceMesh, fencePosts, fenceTops)
+
+  const marshalPanelMat = trackMat(new MeshBasicMaterial({ color: 0x16c784 }))
+  const marshalPanelFrameGeo = trackGeo(new BoxGeometry(1.55, 1.15, 0.18))
+  const marshalPanelFaceGeo = trackGeo(new PlaneGeometry(1.32, 0.92))
+  const mpFrames = new InstancedMesh(marshalPanelFrameGeo, darkSteelMat, Math.max(1, layout.marshalPanels.length))
+  const mpFaces = new InstancedMesh(marshalPanelFaceGeo, marshalPanelMat, Math.max(1, layout.marshalPanels.length))
+  for (let i = 0; i < layout.marshalPanels.length; i++) {
+    const mp = layout.marshalPanels[i]
+    dummy.position.set(mp.x, mp.elevation, mp.z)
+    dummy.rotation.set(0, mp.yaw, 0)
+    dummy.scale.set(1, 1, 1)
+    dummy.updateMatrix()
+    mpFrames.setMatrixAt(i, dummy.matrix)
+    const nx = Math.sin(mp.yaw)
+    const nz = Math.cos(mp.yaw)
+    dummy.position.set(mp.x + nx * 0.11, mp.elevation, mp.z + nz * 0.11)
+    dummy.updateMatrix()
+    mpFaces.setMatrixAt(i, dummy.matrix)
+  }
+  mpFrames.count = layout.marshalPanels.length
+  mpFaces.count = layout.marshalPanels.length
+  mpFrames.instanceMatrix.needsUpdate = true
+  mpFaces.instanceMatrix.needsUpdate = true
+  group.add(mpFrames, mpFaces)
 
   // ---------------------------------------------------------------------------
-  // 7. Fictional sponsor ad boards (grouped by sponsor texture = 6 draw calls max)
+  // 9. Fictional sponsor ad boards (grouped by sponsor texture = 6 draw calls max)
   // ---------------------------------------------------------------------------
   const sponsorGroups = []
   const sponsorBoardGeo = trackGeo(new BoxGeometry(7.5, 1.8, 0.25))
@@ -664,7 +947,7 @@ export function createTrackAtmosphere(circuit, options = {}) {
   }
 
   // ---------------------------------------------------------------------------
-  // 8. Braking distance boards (150, 100, 50) using InstancedMesh + CanvasTexture
+  // 10. Braking distance boards (150, 100, 50)
   // ---------------------------------------------------------------------------
   const brakingGroup = new Group()
   if (layout.brakingBoards.length > 0) {
@@ -707,7 +990,7 @@ export function createTrackAtmosphere(circuit, options = {}) {
   group.add(brakingGroup)
 
   // ---------------------------------------------------------------------------
-  // 9. Marshal posts with small flag accents (InstancedMesh)
+  // 11. Marshal posts with small flag accents (InstancedMesh)
   // ---------------------------------------------------------------------------
   const marshalGroup = new Group()
   if (layout.marshalPosts.length > 0) {
@@ -749,7 +1032,55 @@ export function createTrackAtmosphere(circuit, options = {}) {
   group.add(marshalGroup)
 
   // ---------------------------------------------------------------------------
-  // 10. Taller trackside floodlights (InstancedMesh poles + heads)
+  // 12. White tensile Fan Zone canopy roofs (high/ultra)
+  // ---------------------------------------------------------------------------
+  const fanZoneGroup = new Group()
+  if (layout.fanZoneCanopies.length > 0) {
+    const fzRoofGeo = trackGeo(new ConeGeometry(6.0, 2.8, 4))
+    const fzLegGeo = trackGeo(new CylinderGeometry(0.14, 0.14, 3.6, 5))
+    const fzRoofs = new InstancedMesh(fzRoofGeo, whiteMat, layout.fanZoneCanopies.length)
+    const fzLegs = new InstancedMesh(fzLegGeo, lightSteelMat, layout.fanZoneCanopies.length)
+    for (let i = 0; i < layout.fanZoneCanopies.length; i++) {
+      const fz = layout.fanZoneCanopies[i]
+      dummy.position.set(fz.x, 4.6, fz.z)
+      dummy.rotation.set(0, fz.yaw + Math.PI * 0.25, 0)
+      dummy.scale.set(1, 1, 1)
+      dummy.updateMatrix()
+      fzRoofs.setMatrixAt(i, dummy.matrix)
+      dummy.position.set(fz.x, 1.8, fz.z)
+      dummy.rotation.set(0, fz.yaw, 0)
+      dummy.updateMatrix()
+      fzLegs.setMatrixAt(i, dummy.matrix)
+    }
+    fzRoofs.instanceMatrix.needsUpdate = true
+    fzLegs.instanceMatrix.needsUpdate = true
+    fanZoneGroup.add(fzRoofs, fzLegs)
+  }
+  group.add(fanZoneGroup)
+
+  // ---------------------------------------------------------------------------
+  // 13. Distant low-poly circuit hotel / paddock skyline silhouette (high/ultra)
+  // ---------------------------------------------------------------------------
+  const skylineGeo = trackGeo(new BoxGeometry(1, 1, 1))
+  const skylineMat = trackMat(new MeshLambertMaterial({ color: 0xffffff }))
+  const skylineMesh = new InstancedMesh(skylineGeo, skylineMat, Math.max(1, layout.skylineBuildings.length))
+  for (let i = 0; i < layout.skylineBuildings.length; i++) {
+    const b = layout.skylineBuildings[i]
+    dummy.position.set(b.x, b.height * 0.5, b.z)
+    dummy.rotation.set(0, b.yaw, 0)
+    dummy.scale.set(b.width, b.height, b.depth)
+    dummy.updateMatrix()
+    skylineMesh.setMatrixAt(i, dummy.matrix)
+    tmpColor.setHex(b.shade)
+    skylineMesh.setColorAt(i, tmpColor)
+  }
+  skylineMesh.count = layout.skylineBuildings.length
+  skylineMesh.instanceMatrix.needsUpdate = true
+  if (skylineMesh.instanceColor) skylineMesh.instanceColor.needsUpdate = true
+  group.add(skylineMesh)
+
+  // ---------------------------------------------------------------------------
+  // 14. Taller trackside floodlights (InstancedMesh poles + heads)
   // ---------------------------------------------------------------------------
   const flPoleGeo = trackGeo(new CylinderGeometry(0.18, 0.28, 12.5, 6))
   const flHeadGeo = trackGeo(new BoxGeometry(1.9, 0.55, 0.9))
@@ -777,18 +1108,37 @@ export function createTrackAtmosphere(circuit, options = {}) {
   // ---------------------------------------------------------------------------
   // Quality tier scaling (zero allocations, zero geometry rebuilds)
   // ---------------------------------------------------------------------------
+  let canvasLedEnabled = true
   const applyQuality = (tier) => {
     const d = getAtmosphereDensity(tier)
     spectatorMesh.count = Math.max(0, Math.round(spectatorPositions.length * d.spectatorScale))
+    applySpectatorPalette(d.clusteredCrowds)
+
+    canvasLedEnabled = d.canvasLedScreens
+    for (let i = 0; i < ledFaceMeshes.length; i++) {
+      ledFaceMeshes[i].material = d.canvasLedScreens ? ledScreenMat : ledFallbackMat
+    }
+
+    gridDecalGroup.visible = d.gridDecals
+    glassBand.visible = d.glassHospitality
+    fenceMesh.visible = d.catchFencing
+    fencePosts.visible = d.catchFencing
+    fenceTops.visible = d.catchFencing && d.angledCatchTop
+    brakingGroup.visible = d.brakingBoards
+    marshalGroup.visible = d.marshalPosts && d.marshalFlags
+    mpFrames.visible = d.marshalPanels
+    mpFaces.visible = d.marshalPanels
+    bridgesGroup.visible = d.bridges
+    canopyGroup.visible = d.canopyTents
+    fanZoneGroup.visible = d.fanZoneCanopies
+    skylineMesh.visible = d.skyline
+
     tireMesh.count = d.tireStacks
       ? Math.max(0, Math.round(layout.tireStacks.length * d.tireStackScale) * 2)
       : 0
-    fenceMesh.visible = d.catchFencing
-    fencePosts.visible = d.catchFencing
-    brakingGroup.visible = d.brakingBoards
-    marshalGroup.visible = d.marshalPosts && d.marshalFlags
-    bridgesGroup.visible = d.bridges
-    canopyGroup.visible = d.canopyTents
+    tecproMesh.count = d.tecproBarriers
+      ? Math.max(0, Math.round(layout.tecproBarriers.length * d.tecproScale))
+      : 0
 
     const flCount = d.floodlights
       ? Math.max(0, Math.round(layout.floodlights.length * d.floodlightScale))
@@ -806,25 +1156,44 @@ export function createTrackAtmosphere(circuit, options = {}) {
   applyQuality(options.qualityTier ?? 'medium')
 
   // ---------------------------------------------------------------------------
-  // Start lights sync (cached ints -> zero per-frame allocations)
+  // Start lights + digital marshal panels + LED timing screen sync (zero per-frame allocs)
   // ---------------------------------------------------------------------------
   let lastLitCount = -1
   let lastGoActive = null
+  let lastFlagState = ''
+  let lastLedKey = ''
   const lightStateScratch = { litCount: 0, goActive: false, phase: 'idle' }
+  const ledStateScratch = { key: '', header: '', line1: '', line2: '', status: 'GREEN' }
+
   const updateStartLights = (raceState) => {
     const st = computeStartLightsState(raceState, 3, lightStateScratch)
-    if (st.litCount === lastLitCount && st.goActive === lastGoActive) return
-    lastLitCount = st.litCount
-    lastGoActive = st.goActive
-
-    for (let i = 0; i < 5; i++) {
-      const on = i < st.litCount
-      const mat = startLightMaterials[i]
-      mat.color.setHex(on ? 0xff1e3c : 0x2b0a0d)
-      mat.emissiveIntensity = on ? 2.4 : 0.0
+    if (st.litCount !== lastLitCount || st.goActive !== lastGoActive) {
+      lastLitCount = st.litCount
+      lastGoActive = st.goActive
+      for (let i = 0; i < 5; i++) {
+        const on = i < st.litCount
+        const mat = startLightMaterials[i]
+        mat.color.setHex(on ? 0xff1e3c : 0x2b0a0d)
+        mat.emissiveIntensity = on ? 2.4 : 0.0
+      }
+      goBarMat.color.setHex(st.goActive ? 0x16c784 : 0x0b2619)
+      goBarMat.emissiveIntensity = st.goActive ? 2.0 : 0.0
     }
-    goBarMat.color.setHex(st.goActive ? 0x16c784 : 0x0b2619)
-    goBarMat.emissiveIntensity = st.goActive ? 2.0 : 0.0
+
+    const flagState = computeMarshalFlagState(raceState)
+    if (flagState !== lastFlagState) {
+      lastFlagState = flagState
+      marshalPanelMat.color.setHex(flagState === 'YELLOW' ? 0xfacc15 : 0x16c784)
+    }
+
+    if (canvasLedEnabled) {
+      const led = formatLedScreenState(raceState, ledStateScratch)
+      if (led.key !== lastLedKey) {
+        lastLedKey = led.key
+        drawLedScreen(ledBundle.ctx, led)
+        ledBundle.tex.needsUpdate = true
+      }
+    }
   }
   updateStartLights(null)
 

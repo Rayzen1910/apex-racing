@@ -1,11 +1,19 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { createCircuitData } from '../src/tracks/circuitData.js'
+import { buildGridSlots } from '../src/ai/gridConfig.js'
 import {
   FICTIONAL_SPONSORS,
   BRAKING_DISTANCES,
+  GARAGE_BAY_COUNT,
+  PIT_SPEED_LIMIT_KMH,
+  TEAM_FAN_CLUSTERS,
+  TEAM_GARAGE_BAYS,
   getAtmosphereDensity,
+  getClusterFanColor,
   computeStartLightsState,
+  computeMarshalFlagState,
+  formatLedScreenState,
   minDistanceToCenterline,
   buildAtmosphereLayout,
 } from '../src/tracks/trackAtmosphereData.js'
@@ -17,16 +25,20 @@ const BANNED_REAL_BRANDS = [
   'CRYPTO.COM', 'MICHELIN', 'BRIDGESTONE', 'GOOD YEAR', 'GOODYEAR',
 ]
 
-test('atmosphere uses only fictional motorsport sponsor branding', () => {
+test('atmosphere uses only fictional motorsport sponsor and team branding', () => {
   assert.ok(FICTIONAL_SPONSORS.length >= 6)
   for (const name of FICTIONAL_SPONSORS) {
     const upper = name.toUpperCase()
     for (const banned of BANNED_REAL_BRANDS) {
-      assert.equal(
-        upper.includes(banned),
-        false,
-        `Sponsor "${name}" must not contain real trademark "${banned}"`
-      )
+      assert.equal(upper.includes(banned), false, `Sponsor "${name}" must not contain "${banned}"`)
+    }
+  }
+  assert.equal(GARAGE_BAY_COUNT, 10)
+  assert.equal(TEAM_GARAGE_BAYS.length, 10)
+  for (const bay of TEAM_GARAGE_BAYS) {
+    const upper = bay.team.toUpperCase()
+    for (const banned of BANNED_REAL_BRANDS) {
+      assert.equal(upper.includes(banned), false, `Garage team "${bay.team}" must not contain "${banned}"`)
     }
   }
 
@@ -34,20 +46,14 @@ test('atmosphere uses only fictional motorsport sponsor branding', () => {
   const layout = buildAtmosphereLayout(circuit)
   assert.ok(layout.sponsorBoards.length > 0)
   for (const sb of layout.sponsorBoards) {
-    assert.ok(
-      FICTIONAL_SPONSORS.includes(sb.sponsor),
-      `Unexpected sponsor board brand: ${sb.sponsor}`
-    )
+    assert.ok(FICTIONAL_SPONSORS.includes(sb.sponsor), `Unexpected sponsor board brand: ${sb.sponsor}`)
   }
   for (const br of layout.bridges) {
-    assert.ok(
-      FICTIONAL_SPONSORS.includes(br.sponsor),
-      `Unexpected bridge brand: ${br.sponsor}`
-    )
+    assert.ok(FICTIONAL_SPONSORS.includes(br.sponsor), `Unexpected bridge brand: ${br.sponsor}`)
   }
 })
 
-test('all trackside props remain strictly outside collision barriers', () => {
+test('all trackside Grade 1 stadium props remain strictly outside collision barriers', () => {
   const circuit = createCircuitData()
   const layout = buildAtmosphereLayout(circuit)
   const barrierOuter = circuit.barrierOffset + circuit.cfg.barrierThickness * 0.5
@@ -61,39 +67,73 @@ test('all trackside props remain strictly outside collision barriers', () => {
     )
   }
 
-  assert.ok(layout.grandstands.length >= 3, 'should have main straight + corner grandstands')
+  // Two-tier main grandstands + curved corner stadiums
+  const mainStands = layout.grandstands.filter((g) => g.isMain)
+  const cornerStands = layout.grandstands.filter((g) => !g.isMain)
+  assert.equal(mainStands.length, 3, 'should have 3 main pit grandstands spanning the grid')
+  assert.ok(mainStands.every((g) => g.twoTier && g.upperTiers > 0), 'main grandstands must be two-tier')
+  assert.ok(cornerStands.length >= 6, 'should have curved stadium blocks overlooking multiple corners')
   for (const gs of layout.grandstands) {
     assertClear(gs.id, gs, gs.depth * 0.5)
   }
 
-  // Pit complex
-  const { building, pitWall, timingTower, canopyTents, pitExitLine } = layout.pitComplex
+  // Pit complex (10 bays, hospitality, parapet, timing tower, blend line, speed sign 80)
+  const { building, pitWall, timingTower, canopyTents, pitExitLine, pitSpeedSign } = layout.pitComplex
+  assert.equal(building.bays, 10)
+  assert.equal(building.hasGlassSuites, true)
+  assert.equal(building.hasParapet, true)
+  assert.equal(building.hasCantilever, true)
+  assert.equal(pitSpeedSign.label, '80')
+  assert.equal(pitSpeedSign.limitKmh, PIT_SPEED_LIMIT_KMH)
   assertClear('pitBuilding', building, building.depth * 0.5)
   assertClear('pitWall', pitWall, pitWall.thickness * 0.5)
   assertClear('timingTower', timingTower, timingTower.depth * 0.5)
   assertClear('pitExitLine', pitExitLine, pitExitLine.width * 0.5)
+  assertClear('pitSpeedSign', pitSpeedSign, 0.5)
   for (let i = 0; i < canopyTents.length; i++) {
     assertClear(`canopyTent-${i}`, canopyTents[i], 2.0)
   }
 
-  // Gantry & overhead bridge pillars must sit outside barriers with safe height clearance
+  // Start gantry, mid-grid repeater bar, and bridges
   assert.ok(layout.startGantry.pillarOffset > barrierOuter)
   assert.ok(layout.startGantry.height >= 8.0)
   assert.equal(layout.startGantry.lightCount, 5)
+  assert.ok(layout.repeaterBar.pillarOffset > barrierOuter)
+  assert.equal(layout.repeaterBar.lightCount, 5)
   assert.ok(layout.bridges.length >= 2)
   for (const br of layout.bridges) {
     assert.ok(br.pillarOffset > barrierOuter, `${br.id} pillars must be outside barriers`)
     assert.ok(br.clearanceY >= 8.5, `${br.id} clearance must be >= 8.5m`)
   }
 
-  // Trackside instanced props
-  assert.ok(layout.tireStacks.length > 0)
-  for (let i = 0; i < layout.tireStacks.length; i++) {
-    assertClear(`tireStack-${i}`, layout.tireStacks[i], 0.4)
+  // Giant LED screens
+  assert.ok(layout.ledScreens.length >= 2 && layout.ledScreens.length <= 3)
+  for (const sc of layout.ledScreens) {
+    assertClear(sc.id, sc, 1.5)
+  }
+
+  // TECPRO barriers (both red-white and blue-white schemes)
+  assert.ok(layout.tecproBarriers.length > 0)
+  assert.ok(layout.tecproBarriers.some((b) => b.scheme === 'red-white'))
+  assert.ok(layout.tecproBarriers.some((b) => b.scheme === 'blue-white'))
+  for (let i = 0; i < layout.tecproBarriers.length; i++) {
+    assertClear(`tecpro-${i}`, layout.tecproBarriers[i], 0.5)
+  }
+
+  // Digital marshal panels & catch fencing
+  assert.ok(layout.marshalPanels.length > 0)
+  for (let i = 0; i < layout.marshalPanels.length; i++) {
+    assertClear(`marshalPanel-${i}`, layout.marshalPanels[i], 0.3)
   }
   assert.ok(layout.catchFencePanels.length > 0)
   for (let i = 0; i < layout.catchFencePanels.length; i++) {
     assertClear(`catchFence-${i}`, layout.catchFencePanels[i], 0.2)
+  }
+
+  // Tire stacks, sponsor boards, braking boards, marshal posts, floodlights
+  assert.ok(layout.tireStacks.length > 0)
+  for (let i = 0; i < layout.tireStacks.length; i++) {
+    assertClear(`tireStack-${i}`, layout.tireStacks[i], 0.4)
   }
   for (let i = 0; i < layout.sponsorBoards.length; i++) {
     assertClear(`sponsorBoard-${i}`, layout.sponsorBoards[i], 0.5)
@@ -112,12 +152,121 @@ test('all trackside props remain strictly outside collision barriers', () => {
   for (let i = 0; i < layout.floodlights.length; i++) {
     assertClear(`floodlight-${i}`, layout.floodlights[i], 1.0)
   }
+
+  // Fan Zone canopies & skyline silhouette
+  assert.ok(layout.fanZoneCanopies.length >= 4)
+  for (let i = 0; i < layout.fanZoneCanopies.length; i++) {
+    assertClear(`fanZone-${i}`, layout.fanZoneCanopies[i], 5.0)
+  }
+  assert.ok(layout.skylineBuildings.length >= 12)
+  for (let i = 0; i < layout.skylineBuildings.length; i++) {
+    assertClear(`skyline-${i}`, layout.skylineBuildings[i], 30.0)
+  }
+})
+
+test('painted starting grid brackets and pole marker align strictly to grid slots', () => {
+  const circuit = createCircuitData()
+  const slots = buildGridSlots(circuit)
+  const layout = buildAtmosphereLayout(circuit, slots)
+
+  assert.equal(layout.startingGrid.length, slots.length)
+  for (let i = 0; i < slots.length; i++) {
+    const decal = layout.startingGrid[i]
+    assert.equal(decal.gridIndex, i)
+    assert.equal(decal.isPole, i === 0)
+    assert.ok(Math.abs(decal.x - slots[i].x) < 1e-6)
+    assert.ok(Math.abs(decal.z - slots[i].z) < 1e-6)
+    assert.ok(Math.abs(decal.yaw - slots[i].yaw) < 1e-6)
+    assert.ok(decal.boxWidth > 2.0 && decal.boxLength > 4.0)
+  }
+})
+
+test('team-clustered crowd colors group fans by seating block instead of confetti', () => {
+  assert.equal(TEAM_FAN_CLUSTERS.length, 5)
+  for (let blockIdx = 0; blockIdx < TEAM_FAN_CLUSTERS.length; blockIdx++) {
+    const expected = TEAM_FAN_CLUSTERS[blockIdx].color
+    let matchCount = 0
+    const samples = 20
+    for (let s = 0; s < samples; s++) {
+      const seed = s / samples
+      if (getClusterFanColor(blockIdx, seed) === expected) matchCount++
+    }
+    assert.ok(
+      matchCount >= samples * 0.75,
+      `Block ${blockIdx} should have >=75% matching team color, got ${matchCount}/${samples}`
+    )
+  }
+})
+
+test('LED timing screen state formats live race data and only changes key on second/lap/mode/leader change', () => {
+  const scratch = { key: '', header: '', line1: '', line2: '', status: '' }
+
+  const idle = formatLedScreenState(null, scratch)
+  assert.equal(idle, scratch)
+  assert.equal(idle.header, 'APEX GRAND PRIX')
+  assert.equal(idle.status, 'GREEN')
+
+  const t1 = formatLedScreenState({
+    phase: 'running',
+    modeLabel: 'GRAND PRIX',
+    currentLap: 2,
+    totalLaps: 5,
+    totalTime: 63.12,
+    standings: [{ name: 'K. Voss' }],
+  }, scratch)
+  const key1 = t1.key
+  assert.ok(t1.header.includes('GRAND PRIX'))
+  assert.ok(t1.line1.includes('LAP 2/5'))
+  assert.ok(t1.line1.includes('01:03'))
+  assert.ok(t1.line2.includes('K. VOSS'))
+  assert.equal(t1.status, 'GREEN')
+
+  // Same whole second -> key MUST NOT change (prevents per-frame CanvasTexture redraws)
+  const t1b = formatLedScreenState({
+    phase: 'running',
+    modeLabel: 'GRAND PRIX',
+    currentLap: 2,
+    totalLaps: 5,
+    totalTime: 63.89,
+    standings: [{ name: 'K. Voss' }],
+  }, scratch)
+  assert.equal(t1b.key, key1)
+
+  // Next whole second -> key changes
+  const t2 = formatLedScreenState({
+    phase: 'running',
+    modeLabel: 'GRAND PRIX',
+    currentLap: 2,
+    totalLaps: 5,
+    totalTime: 64.05,
+    standings: [{ name: 'K. Voss' }],
+  }, scratch)
+  const key2 = t2.key
+  assert.notEqual(key2, key1)
+  assert.ok(t2.line1.includes('01:04'))
+
+  // Lap change -> key changes
+  const t3 = formatLedScreenState({
+    phase: 'running',
+    modeLabel: 'GRAND PRIX',
+    currentLap: 3,
+    totalLaps: 5,
+    totalTime: 64.05,
+    standings: [{ name: 'K. Voss' }],
+  }, scratch)
+  assert.notEqual(t3.key, key2)
+  assert.ok(t3.line1.includes('LAP 3/5'))
+
+  // Countdown -> YELLOW marshal panel state
+  assert.equal(computeMarshalFlagState({ phase: 'countdown' }), 'YELLOW')
+  assert.equal(computeMarshalFlagState({ phase: 'paused' }), 'YELLOW')
+  assert.equal(computeMarshalFlagState({ phase: 'running', wrongWay: true }), 'YELLOW')
+  assert.equal(computeMarshalFlagState({ phase: 'running', wrongWay: false }), 'GREEN')
 })
 
 test('start gantry lights progress 1..5 during countdown and turn off on GO', () => {
   const scratch = { litCount: -1, goActive: false, phase: '' }
 
-  // Countdown progression from 3.0 -> 0.0
   const samples = [
     { remaining: 3.0, expected: 1 },
     { remaining: 2.35, expected: 2 },
@@ -132,12 +281,11 @@ test('start gantry lights progress 1..5 during countdown and turn off on GO', ()
       3,
       scratch
     )
-    assert.equal(res, scratch, 'should reuse optional scratch object without allocating')
-    assert.equal(res.litCount, s.expected, `remaining=${s.remaining} should light ${s.expected} red lights`)
+    assert.equal(res, scratch)
+    assert.equal(res.litCount, s.expected)
     assert.equal(res.goActive, false)
   }
 
-  // GO flash -> all 5 red off, goActive true
   const goState = computeStartLightsState(
     { phase: 'running', countdownRemaining: 0, goFlashRemaining: 0.6 },
     3,
@@ -146,7 +294,6 @@ test('start gantry lights progress 1..5 during countdown and turn off on GO', ()
   assert.equal(goState.litCount, 0)
   assert.equal(goState.goActive, true)
 
-  // Running after GO flash -> all off
   const runState = computeStartLightsState(
     { phase: 'running', countdownRemaining: 0, goFlashRemaining: 0 },
     3,
@@ -155,7 +302,6 @@ test('start gantry lights progress 1..5 during countdown and turn off on GO', ()
   assert.equal(runState.litCount, 0)
   assert.equal(runState.goActive, false)
 
-  // Paused / Finished / null -> all off
   for (const st of [{ phase: 'paused' }, { phase: 'finished' }, null]) {
     const res = computeStartLightsState(st, 3, scratch)
     assert.equal(res.litCount, 0)
@@ -173,16 +319,39 @@ test('quality tier density scales cleanly from low to medium/high/ultra', () => 
   assert.ok(med.spectatorScale <= high.spectatorScale)
   assert.ok(high.spectatorScale <= ultra.spectatorScale)
 
+  // Low tier stays minimal
+  assert.equal(low.clusteredCrowds, false)
+  assert.equal(low.canvasLedScreens, false)
+  assert.equal(low.gridDecals, false)
+  assert.equal(low.glassHospitality, false)
   assert.equal(low.catchFencing, false)
+  assert.equal(low.angledCatchTop, false)
   assert.equal(low.brakingBoards, false)
   assert.equal(low.marshalFlags, false)
   assert.equal(low.canopyTents, false)
+  assert.equal(low.fanZoneCanopies, false)
+  assert.equal(low.skyline, false)
+  assert.equal(low.marshalPanels, true)
 
-  for (const tier of [med, high, ultra]) {
+  // Medium enables CanvasTexture LEDs, grid decals, clustered crowds, glass hospitality
+  assert.equal(med.clusteredCrowds, true)
+  assert.equal(med.canvasLedScreens, true)
+  assert.equal(med.gridDecals, true)
+  assert.equal(med.glassHospitality, true)
+  assert.equal(med.catchFencing, true)
+  assert.equal(med.angledCatchTop, true)
+  assert.equal(med.fanZoneCanopies, false)
+  assert.equal(med.skyline, false)
+
+  // High/Ultra enable full stadium props and skyline
+  for (const tier of [high, ultra]) {
+    assert.equal(tier.clusteredCrowds, true)
+    assert.equal(tier.canvasLedScreens, true)
+    assert.equal(tier.gridDecals, true)
+    assert.equal(tier.glassHospitality, true)
     assert.equal(tier.catchFencing, true)
-    assert.equal(tier.brakingBoards, true)
-    assert.equal(tier.marshalFlags, true)
-    assert.equal(tier.marshalPosts, true)
-    assert.equal(tier.canopyTents, true)
+    assert.equal(tier.angledCatchTop, true)
+    assert.equal(tier.fanZoneCanopies, true)
+    assert.equal(tier.skyline, true)
   }
 })
