@@ -39,7 +39,42 @@ export function createStandingsTracker(circuit, racers) {
         best = i
       }
     }
-    return pts[best].s
+    if (n < 2) return pts[best]?.s ?? 0
+
+    // Project onto the two adjacent segments around best with zero allocations.
+    const a0 = pts[(best - 1 + n) % n]
+    const b0 = pts[best]
+    const a1 = pts[best]
+    const b1 = pts[(best + 1) % n]
+
+    let vx = b0.x - a0.x
+    let vz = b0.z - a0.z
+    let lenSq = vx * vx + vz * vz
+    let t0 = lenSq > 1e-8 ? ((x - a0.x) * vx + (z - a0.z) * vz) / lenSq : 0
+    if (t0 < 0) t0 = 0
+    else if (t0 > 1) t0 = 1
+    let dx = x - (a0.x + vx * t0)
+    let dz = z - (a0.z + vz * t0)
+    const d0Sq = dx * dx + dz * dz
+
+    vx = b1.x - a1.x
+    vz = b1.z - a1.z
+    lenSq = vx * vx + vz * vz
+    let t1 = lenSq > 1e-8 ? ((x - a1.x) * vx + (z - a1.z) * vz) / lenSq : 0
+    if (t1 < 0) t1 = 0
+    else if (t1 > 1) t1 = 1
+    dx = x - (a1.x + vx * t1)
+    dz = z - (a1.z + vz * t1)
+    const d1Sq = dx * dx + dz * dz
+
+    const a = d0Sq <= d1Sq ? a0 : a1
+    const b = d0Sq <= d1Sq ? b0 : b1
+    const t = d0Sq <= d1Sq ? t0 : t1
+    let ds = b.s - a.s
+    if (ds < 0) ds += totalLen
+    let s = a.s + ds * t
+    if (s >= totalLen) s -= totalLen
+    return s
   }
 
   function compareEntries(a, b) {

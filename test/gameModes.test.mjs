@@ -5,14 +5,17 @@ import { createRaceSession, RACE_PHASES } from '../src/race/raceSession.js'
 import {
   MODE_IDS,
   LAP_OPTIONS,
+  AI_COUNT_OPTIONS,
   DEFAULT_MODE_ID,
   DEFAULT_LAP_COUNT,
+  DEFAULT_AI_COUNT,
   GAME_MODES,
   RECORDS_STORAGE_KEY,
   getModeDefinition,
   getGameMode,
   isModePlayable,
   validateLapCount,
+  validateAiCount,
   createEmptyRecords,
   loadRecords,
   saveRecords,
@@ -68,6 +71,23 @@ test('validateLapCount accepts 1, 3, 5 and falls back to default 3', () => {
   assert.equal(validateLapCount(10), DEFAULT_LAP_COUNT)
   assert.equal(validateLapCount(NaN), DEFAULT_LAP_COUNT)
   assert.equal(validateLapCount('abc'), DEFAULT_LAP_COUNT)
+})
+
+test('validateAiCount accepts 1, 2, 3 and falls back to default 3', () => {
+  assert.deepEqual([...AI_COUNT_OPTIONS], [1, 2, 3])
+  assert.equal(DEFAULT_AI_COUNT, 3)
+  assert.equal(validateAiCount(1), 1)
+  assert.equal(validateAiCount(2), 2)
+  assert.equal(validateAiCount(3), 3)
+  assert.equal(validateAiCount('2'), 2)
+  assert.equal(validateAiCount(0), DEFAULT_AI_COUNT)
+  assert.equal(validateAiCount(-1), DEFAULT_AI_COUNT)
+  assert.equal(validateAiCount(4), DEFAULT_AI_COUNT)
+  assert.equal(validateAiCount(2.5), DEFAULT_AI_COUNT)
+  assert.equal(validateAiCount(NaN), DEFAULT_AI_COUNT)
+  assert.equal(validateAiCount('abc'), DEFAULT_AI_COUNT)
+  assert.equal(validateAiCount(null), DEFAULT_AI_COUNT)
+  assert.equal(validateAiCount(undefined), DEFAULT_AI_COUNT)
 })
 
 test('best-lap persistence stores only valid, finite, strictly faster times', () => {

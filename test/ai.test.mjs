@@ -156,6 +156,48 @@ test('standingsTracker sorts live grid, mid-race laps, and finished cars correct
   assert.equal(tracker.playerPositionLabel, 'P1/4')
 })
 
+test('standingsTracker interpolates continuous sub-meter progress between spline samples and across wrap-around', () => {
+  const slots = buildGridSlots(circuit, DEFAULT_GRID_ROSTER.slice(0, 2))
+  const tracker = createStandingsTracker(circuit, slots)
+  const p0 = circuit.points[0]
+  const p1 = circuit.points[1]
+  const segLen = p1.s - p0.s
+  assert.ok(segLen > 5, `expected multi-meter segment, got ${segLen}`)
+
+  let prevProgress = -Infinity
+  for (const f of [0.15, 0.35, 0.55, 0.75, 0.90]) {
+    const x = p0.x + (p1.x - p0.x) * f
+    const z = p0.z + (p1.z - p0.z) * f
+    const sorted = tracker.update([
+      { x, z, lap: 1, completedLaps: 0, checkpointsPassed: 1, finished: false, finishTime: Infinity },
+      { x: p0.x, z: p0.z, lap: 1, completedLaps: 0, checkpointsPassed: 1, finished: false, finishTime: Infinity },
+    ])
+    const player = sorted.find((e) => e.isPlayer)
+    const expected = p0.s + segLen * f
+    assert.ok(Math.abs(player.progress - expected) < 0.25, `fraction ${f}: got ${player.progress}, expected ~${expected}`)
+    assert.ok(player.progress > prevProgress, `progress must strictly increase at ${f}`)
+    if (Number.isFinite(prevProgress)) {
+      const step = player.progress - prevProgress
+      assert.ok(step > 0.5 && step < segLen * 0.4, `unexpected step size: ${step}`)
+    }
+    prevProgress = player.progress
+  }
+
+  // Wrap-around segment from last sample back to sample 0
+  const last = circuit.points[circuit.points.length - 1]
+  const wrapDs = (p0.s - last.s + circuit.length)
+  const wx = last.x + (p0.x - last.x) * 0.5
+  const wz = last.z + (p0.z - last.z) * 0.5
+  const wrapSorted = tracker.update([
+    { x: wx, z: wz, lap: 1, completedLaps: 0, checkpointsPassed: 0, finished: false, finishTime: Infinity },
+    { x: p0.x, z: p0.z, lap: 1, completedLaps: 0, checkpointsPassed: 0, finished: false, finishTime: Infinity },
+  ])
+  const wrapPlayer = wrapSorted.find((e) => e.isPlayer)
+  const expectedBehind = last.s + wrapDs * 0.5 - circuit.length
+  assert.ok(Math.abs(wrapPlayer.progress - expectedBehind) < 0.25, `wrap got ${wrapPlayer.progress}, expected ~${expectedBehind}`)
+  assert.ok(wrapPlayer.progress < 0 && wrapPlayer.progress > -wrapDs)
+})
+
 test('aiDriver lifts and scales braking smoothly when directly blocked ahead', () => {
   const p = circuit.points[2]
   const yaw = Math.atan2(p.tx, p.tz)

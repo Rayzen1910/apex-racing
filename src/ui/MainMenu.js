@@ -2,11 +2,14 @@ import {
   GAME_MODES,
   MODE_IDS,
   LAP_OPTIONS,
+  AI_COUNT_OPTIONS,
   DEFAULT_MODE_ID,
   DEFAULT_LAP_COUNT,
+  DEFAULT_AI_COUNT,
   getGameMode,
   isModePlayable,
   validateLapCount,
+  validateAiCount,
   createEmptyRecords,
 } from '../race/gameModes.js'
 import { DEFAULT_GRID_ROSTER } from '../ai/gridConfig.js'
@@ -23,6 +26,7 @@ function toCssHex(color, fallback = '#E1062C') {
 export function createMainMenu(root, {
   initialMode = DEFAULT_MODE_ID,
   initialLaps = DEFAULT_LAP_COUNT,
+  initialAiCount = DEFAULT_AI_COUNT,
   initialRecords = createEmptyRecords(),
   onPlay,
   onOpenControls,
@@ -43,6 +47,10 @@ export function createMainMenu(root, {
 
   const lapButtonsHtml = LAP_OPTIONS.map((laps) => (
     `<button class="lap-pill" type="button" data-laps="${laps}" aria-pressed="false">${laps} ${laps === 1 ? 'LAP' : 'LAPS'}</button>`
+  )).join('')
+
+  const aiButtonsHtml = AI_COUNT_OPTIONS.map((count) => (
+    `<button class="ai-pill" type="button" data-ai-count="${count}" aria-pressed="false">${count} AI</button>`
   )).join('')
 
   const gridRowsHtml = DEFAULT_GRID_ROSTER.map((slot, i) => (
@@ -100,7 +108,7 @@ export function createMainMenu(root, {
             <div id="preview-gp" class="lobby-preview-block" hidden>
               <div class="lobby-panel-head">
                 <span class="race-kicker">AI STARTING GRID</span>
-                <span class="lobby-status-tag">4 CARS</span>
+                <span id="preview-gp-tag" class="lobby-status-tag">4 CARS</span>
               </div>
               <div class="lobby-grid-list">
                 ${gridRowsHtml}
@@ -116,6 +124,13 @@ export function createMainMenu(root, {
             <span class="menu-label">RACE LAPS</span>
             <div class="lap-pills" role="group" aria-label="Lap count">
               ${lapButtonsHtml}
+            </div>
+          </div>
+
+          <div id="lobby-ai-row" class="lobby-laps-row" hidden>
+            <span class="menu-label">AI RIVALS</span>
+            <div class="ai-pills" role="group" aria-label="AI opponent count">
+              ${aiButtonsHtml}
             </div>
           </div>
         </div>
@@ -162,6 +177,11 @@ export function createMainMenu(root, {
   const overlay = root.querySelector('#main-menu')
   const modeBtns = [...root.querySelectorAll('.mode-card')]
   const lapBtns = [...root.querySelectorAll('.lap-pill')]
+  const aiBtns = [...root.querySelectorAll('.ai-pill')]
+  const aiRowEl = root.querySelector('#lobby-ai-row')
+  const gpBadgeEl = root.querySelector('.mode-card[data-mode="grand_prix"] .mode-badge')
+  const previewGpTagEl = root.querySelector('#preview-gp-tag')
+  const gridRowEls = [...root.querySelectorAll('.lobby-grid-row')]
   const bestLapEl = root.querySelector('#menu-best-lap')
   const inputBadgeEl = root.querySelector('#menu-input-badge')
   const playBtn = root.querySelector('#menu-play')
@@ -183,6 +203,7 @@ export function createMainMenu(root, {
 
   let selectedMode = getGameMode(initialMode).id
   let selectedLaps = validateLapCount(initialLaps)
+  let selectedAiCount = validateAiCount(initialAiCount)
   let records = initialRecords || createEmptyRecords()
   let activeDrawer = 'mode' // 'mode' | 'records' | 'none'
   let lastInputLabel = ''
@@ -222,6 +243,11 @@ export function createMainMenu(root, {
       btn.classList.toggle('is-selected', active)
       btn.setAttribute('aria-pressed', String(active))
     }
+    for (const btn of aiBtns) {
+      const active = Number(btn.dataset.aiCount) === selectedAiCount
+      btn.classList.toggle('is-selected', active)
+      btn.setAttribute('aria-pressed', String(active))
+    }
 
     const modeRec = records[selectedMode] || {}
     const bestLapText = formatRaceTime(modeRec.bestLap ?? null)
@@ -233,9 +259,19 @@ export function createMainMenu(root, {
     const isGp = selectedMode === MODE_IDS.GRAND_PRIX
     previewTtEl.hidden = isGp
     previewGpEl.hidden = !isGp
+    aiRowEl.hidden = !isGp
+    previewGpTagEl.textContent = `${1 + selectedAiCount} CARS`
+    if (gpBadgeEl) gpBadgeEl.textContent = `PLAYER + ${selectedAiCount} AI`
+    for (let i = 0; i < gridRowEls.length; i++) {
+      gridRowEls[i].hidden = i > selectedAiCount
+    }
 
-    playMetaEl.textContent = `${modeDef.label} · ${lapsText}`
-    modeNavCodeEl.textContent = `${modeDef.shortLabel} · ${selectedLaps}L`
+    playMetaEl.textContent = isGp
+      ? `${modeDef.label} · ${lapsText} · ${selectedAiCount} AI`
+      : `${modeDef.label} · ${lapsText}`
+    modeNavCodeEl.textContent = isGp
+      ? `${modeDef.shortLabel} · ${selectedLaps}L · ${selectedAiCount}AI`
+      : `${modeDef.shortLabel} · ${selectedLaps}L`
 
     modePanel.hidden = activeDrawer !== 'mode'
     recordsPanel.hidden = activeDrawer !== 'records'
@@ -267,9 +303,17 @@ export function createMainMenu(root, {
     }, { signal })
   }
 
+  for (const btn of aiBtns) {
+    btn.addEventListener('click', (e) => {
+      e.stopPropagation()
+      selectedAiCount = validateAiCount(btn.dataset.aiCount)
+      syncUI()
+    }, { signal })
+  }
+
   playBtn.addEventListener('click', (e) => {
     e.stopPropagation()
-    onPlay?.(selectedMode, selectedLaps)
+    onPlay?.(selectedMode, selectedLaps, selectedAiCount)
   }, { signal })
 
   controlsBtn.addEventListener('click', (e) => {
@@ -314,13 +358,14 @@ export function createMainMenu(root, {
     isOpen() {
       return !overlay.hidden
     },
-    setSelection(modeId, lapCount) {
+    setSelection(modeId, lapCount, aiCount = selectedAiCount) {
       selectedMode = getGameMode(modeId).id
       selectedLaps = validateLapCount(lapCount)
+      selectedAiCount = validateAiCount(aiCount)
       syncUI()
     },
     getSelection() {
-      return { modeId: selectedMode, lapCount: selectedLaps }
+      return { modeId: selectedMode, lapCount: selectedLaps, aiCount: selectedAiCount }
     },
     updateRecords(nextRecords) {
       records = nextRecords || createEmptyRecords()

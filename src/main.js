@@ -26,8 +26,10 @@ import { createRaceSession, createOffTrackChecker, RACE_PHASES } from './race/ra
 import {
   DEFAULT_MODE_ID,
   DEFAULT_LAP_COUNT,
+  DEFAULT_AI_COUNT,
   getGameMode,
   validateLapCount,
+  validateAiCount,
   loadRecords,
   recordLapTime,
   recordSessionResult,
@@ -172,7 +174,8 @@ const skidmarks = createSkidmarks(scene, { maxQuads: 192 })
 let records = loadRecords()
 let currentMode = getGameMode(DEFAULT_MODE_ID)
 let currentLaps = DEFAULT_LAP_COUNT
-let aiActive = currentMode.aiCount > 0
+let currentAiCount = DEFAULT_AI_COUNT
+let activeAiCount = currentMode.aiCount > 0 ? currentAiCount : 0
 let inMenu = true
 
 const isOffTrack = createOffTrackChecker(circuit)
@@ -181,7 +184,7 @@ const raceSession = createRaceSession(circuit.checkpoints, {
   isOffTrack,
   totalLaps: currentLaps,
   modeLabel: currentMode.label,
-  positionLabel: aiActive ? `P1/${gridSlots.length}` : 'P1/1',
+  positionLabel: activeAiCount > 0 ? `P1/${1 + activeAiCount}` : 'P1/1',
 })
 setBootStage('Spawning cars...')
 const car = createFormulaCar(world)
@@ -215,7 +218,6 @@ for (let i = 1; i < gridSlots.length; i++) {
     finishTime: Infinity,
   })
 }
-const standings = createStandingsTracker(circuit, gridSlots)
 const standingStates = gridSlots.map((slot) => ({
   x: slot.x,
   z: slot.z,
@@ -225,12 +227,21 @@ const standingStates = gridSlots.map((slot) => ({
   finished: false,
   finishTime: Infinity,
 }))
-const aiRivalLists = aiRacers.map((_, aiIdx) =>
-  standingStates.filter((__, sIdx) => sIdx !== aiIdx + 1)
-)
+const standingsByAiCount = [null]
+const activeAiRacersByCount = [[]]
+const aiRivalListsByCount = [[]]
+for (let c = 1; c <= aiRacers.length; c++) {
+  standingsByAiCount.push(createStandingsTracker(circuit, gridSlots.slice(0, 1 + c)))
+  activeAiRacersByCount.push(aiRacers.slice(0, c))
+  const lists = []
+  for (let aiIdx = 0; aiIdx < c; aiIdx++) {
+    lists.push(standingStates.slice(0, 1 + c).filter((_, sIdx) => sIdx !== aiIdx + 1))
+  }
+  aiRivalListsByCount.push(lists)
+}
 const updateStandings = () => {
   const pState = raceSession.state
-  if (!aiActive) {
+  if (activeAiCount === 0) {
     raceSession.state.standings = null
     raceSession.state.positionLabel = 'P1/1'
     return
@@ -243,7 +254,7 @@ const updateStandings = () => {
   ps.checkpointsPassed = pState.checkpointsPassed
   ps.finished = pState.phase === RACE_PHASES.FINISHED
   ps.finishTime = ps.finished ? pState.totalTime : Infinity
-  for (let i = 0; i < aiRacers.length; i++) {
+  for (let i = 0; i < activeAiCount; i++) {
     const ai = aiRacers[i]
     const st = standingStates[i + 1]
     st.x = ai.car.body.position.x
@@ -254,8 +265,9 @@ const updateStandings = () => {
     st.finished = ai.finished
     st.finishTime = ai.finishTime
   }
-  raceSession.state.standings = standings.update(standingStates)
-  raceSession.state.positionLabel = standings.playerPositionLabel
+  const activeStandings = standingsByAiCount[activeAiCount]
+  raceSession.state.standings = activeStandings.update(standingStates)
+  raceSession.state.positionLabel = activeStandings.playerPositionLabel
 }
 updateStandings()
 const chase = createChaseCamera(camera, { qualityTier: controlSettings.qualityTier })
@@ -323,23 +335,23 @@ const closeSettingsIfOpen = () => {
   if (panel && !panel.hidden) document.getElementById('set-close')?.click()
 }
 
-const setAiActive = (active) => {
-  if (aiActive === active) return
-  aiActive = active
+const setActiveAiCount = (count) => {
+  const next = Math.max(0, Math.min(aiRacers.length, count))
+  activeAiCount = next
   for (let i = 0; i < aiRacers.length; i++) {
     const ai = aiRacers[i]
-    ai.view.setVisible(active)
-    if (active) {
-      if (!world.bodies.includes(ai.car.body)) world.addBody(ai.car.body)
-    } else {
-      if (world.bodies.includes(ai.car.body)) world.removeBody(ai.car.body)
-    }
+    const enabled = i < next
+    ai.view.setVisible(enabled)
+    const inWorld = world.bodies.includes(ai.car.body)
+    if (enabled && !inWorld) world.addBody(ai.car.body)
+    else if (!enabled && inWorld) world.removeBody(ai.car.body)
   }
 }
 // Apply initial Time Trial visibility & physics state (0 active AI).
 for (let i = 0; i < aiRacers.length; i++) {
-  aiRacers[i].view.setVisible(aiActive)
-  if (!aiActive) world.removeBody(aiRacers[i].car.body)
+  const enabled = i < activeAiCount
+  aiRacers[i].view.setVisible(enabled)
+  if (!enabled) world.removeBody(aiRacers[i].car.body)
 }
 
 const resetCarToStart = () => {
@@ -370,7 +382,7 @@ const doRestart = () => {
   skidmarks.clear()
   resetCarToStart()
   resetAiGrid()
-  standings.reset()
+  standingsByAiCount[activeAiCount]?.reset()
   raceSession.restart(car.body.position.x, car.body.position.z)
   updateStandings()
 }
@@ -384,7 +396,7 @@ const openMainMenu = () => {
   trackParticles.clear()
   skidmarks.clear()
   resetCarToStart()
-  setAiActive(false)
+  setActiveAiCount(0)
   menuOrbitTime = 0
   inMenu = true
   document.body.classList.add('in-menu')
@@ -393,7 +405,7 @@ const openMainMenu = () => {
   minimap.update(null, null, false)
   mainMenu.show(records)
 }
-const startMode = (modeId, lapCount) => {
+const startMode = (modeId, lapCount, aiCount = currentAiCount) => {
   closeSettingsIfOpen()
   release()
   lastCountdownCue = ''
@@ -402,14 +414,15 @@ const startMode = (modeId, lapCount) => {
   skidmarks.clear()
   currentMode = getGameMode(modeId)
   currentLaps = validateLapCount(lapCount)
-  setAiActive(currentMode.aiCount > 0)
+  currentAiCount = validateAiCount(aiCount)
+  setActiveAiCount(currentMode.aiCount > 0 ? currentAiCount : 0)
   resetCarToStart()
   resetAiGrid()
-  standings.reset()
+  standingsByAiCount[activeAiCount]?.reset()
   raceSession.configure({
     totalLaps: currentLaps,
     modeLabel: currentMode.label,
-    positionLabel: aiActive ? `P1/${gridSlots.length}` : 'P1/1',
+    positionLabel: activeAiCount > 0 ? `P1/${1 + activeAiCount}` : 'P1/1',
   })
   raceSession.restart(car.body.position.x, car.body.position.z)
   prevPhase = raceSession.state.phase
@@ -441,6 +454,7 @@ overlays.setMenuOpen(inMenu)
 const mainMenu = createMainMenu(document.getElementById('main-menu-root'), {
   initialMode: currentMode.id,
   initialLaps: currentLaps,
+  initialAiCount: currentAiCount,
   initialRecords: records,
   onPlay: startMode,
   onOpenControls() {
@@ -521,8 +535,9 @@ const stepper = createStepper(FIXED_STEP, (dt) => {
   prev.copy(car.body.position); prevQ.copy(car.body.quaternion)
   const isRunning = raceSession.state.phase === RACE_PHASES.RUNNING
   car.update(activeInput, dt)
-  if (aiActive) {
-    for (let i = 0; i < aiRacers.length; i++) {
+  if (activeAiCount > 0) {
+    const rivalLists = aiRivalListsByCount[activeAiCount]
+    for (let i = 0; i < activeAiCount; i++) {
       const ai = aiRacers[i]
       ai.prev.copy(ai.car.body.position)
       ai.prevQ.copy(ai.car.body.quaternion)
@@ -533,7 +548,7 @@ const stepper = createStepper(FIXED_STEP, (dt) => {
         ai.pose.z = ai.car.body.position.z
         ai.pose.yaw = Math.atan2(aiFwd.x, aiFwd.z)
         ai.pose.speed = ai.car.state.speed
-        aiInput = ai.driver.update(ai.pose, aiRivalLists[i], dt)
+        aiInput = ai.driver.update(ai.pose, rivalLists[i], dt)
         if (aiInput.reset) {
           const rec = ai.driver.getRecoveryPose(ai.pose.x, ai.pose.z)
           ai.car.reset(rec.x, rec.z, rec.yaw)
@@ -549,8 +564,8 @@ const stepper = createStepper(FIXED_STEP, (dt) => {
   world.step(dt)
   if (isRunning) {
     telemetry.step(car.state, dt)
-    if (aiActive) {
-      for (let i = 0; i < aiRacers.length; i++) {
+    if (activeAiCount > 0) {
+      for (let i = 0; i < activeAiCount; i++) {
         const ai = aiRacers[i]
         if (!ai.finished) {
           const tState = ai.tracker.step(ai.car.body.position.x, ai.car.body.position.z, dt)
@@ -631,8 +646,8 @@ startLoop(renderer, (dt) => {
     prev.lerp(car.body.position, alpha, pos)
     prevQ.slerp(car.body.quaternion, alpha, quat)
     view.sync(pos, quat, car.vehicle, car.state)
-    if (aiActive) {
-      for (let i = 0; i < aiRacers.length; i++) {
+    if (activeAiCount > 0) {
+      for (let i = 0; i < activeAiCount; i++) {
         const ai = aiRacers[i]
         ai.prev.lerp(ai.car.body.position, alpha, ai.pos)
         ai.prevQ.slerp(ai.car.body.quaternion, alpha, ai.quat)
@@ -673,8 +688,9 @@ startLoop(renderer, (dt) => {
   settingsPanel.updateActiveDevice(controls.last, gamepad.connected)
   if (inMenu) mainMenu.updateActiveDevice(controls.last, gamepad.connected)
   const activeRaceView = !inMenu && phase !== RACE_PHASES.PAUSED && phase !== RACE_PHASES.FINISHED
-  rivalMarkers.update(aiRacers, raceSession.state.standings, camera, innerWidth, innerHeight, activeRaceView && aiActive)
-  minimap.update(car.body.position, aiActive ? aiRacers : null, !inMenu && phase !== RACE_PHASES.FINISHED)
+  const activeAiList = activeAiCount > 0 ? activeAiRacersByCount[activeAiCount] : null
+  rivalMarkers.update(activeAiList, raceSession.state.standings, camera, innerWidth, innerHeight, activeRaceView && activeAiCount > 0)
+  minimap.update(car.body.position, activeAiList, !inMenu && phase !== RACE_PHASES.FINISHED)
   debugAge += dt
   if (!hud.debug.hidden && debugAge > 0.1) {
     debugAge = 0

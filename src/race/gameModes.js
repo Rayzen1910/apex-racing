@@ -8,8 +8,10 @@ export const MODE_IDS = Object.freeze({
 })
 
 export const LAP_OPTIONS = Object.freeze([1, 3, 5])
+export const AI_COUNT_OPTIONS = Object.freeze([1, 2, 3])
 export const DEFAULT_MODE_ID = MODE_IDS.TIME_TRIAL
 export const DEFAULT_LAP_COUNT = 3
+export const DEFAULT_AI_COUNT = 3
 export const RECORDS_STORAGE_KEY = 'APEX_RACING_RECORDS_V1'
 
 export const GAME_MODES = Object.freeze([
@@ -65,6 +67,11 @@ export function getGameMode(modeId) {
 export function validateLapCount(laps) {
   const n = Number(laps)
   return Number.isInteger(n) && LAP_OPTIONS.includes(n) ? n : DEFAULT_LAP_COUNT
+}
+
+export function validateAiCount(aiCount) {
+  const n = Number(aiCount)
+  return Number.isInteger(n) && AI_COUNT_OPTIONS.includes(n) ? n : DEFAULT_AI_COUNT
 }
 
 export function createEmptyRecords() {
