@@ -44,14 +44,31 @@ import { createTouchMode } from './controls/touchMode.js'
 import { createTouchControls } from './ui/TouchControls.js'
 
 const loadingOverlay = document.getElementById('loading-overlay')
+const loadingDetail = document.getElementById('loading-detail')
 const runtimeOverlay = document.getElementById('runtime-overlay')
 const runtimeTitle = document.getElementById('runtime-title')
 const runtimeMessage = document.getElementById('runtime-message')
 const runtimeReloadBtn = document.getElementById('runtime-reload')
 runtimeReloadBtn?.addEventListener('click', () => location.reload())
 
+let lastBootStage = 'Initializing game...'
+let bootWatchdog = null
+const clearBootWatchdog = () => {
+  if (bootWatchdog !== null) {
+    clearTimeout(bootWatchdog)
+    bootWatchdog = null
+  }
+}
+const setBootStage = (stage) => {
+  lastBootStage = stage
+  if (loadingDetail) loadingDetail.textContent = stage
+}
+
 const runtimeStatus = createRuntimeStatus({
   onChange(status) {
+    if (status.state === RUNTIME_STATES.READY || status.state === RUNTIME_STATES.ERROR) {
+      clearBootWatchdog()
+    }
     if (loadingOverlay) loadingOverlay.hidden = status.state !== RUNTIME_STATES.LOADING
     if (runtimeOverlay) {
       const show = status.state === RUNTIME_STATES.ERROR || status.state === RUNTIME_STATES.CONTEXT_LOST
@@ -64,6 +81,12 @@ const runtimeStatus = createRuntimeStatus({
   },
 })
 
+bootWatchdog = setTimeout(() => {
+  if (runtimeStatus.getState().state === RUNTIME_STATES.LOADING) {
+    runtimeStatus.markError(`Startup timed out while: ${lastBootStage}`)
+  }
+}, 12000)
+
 const onWindowError = (event) => {
   runtimeStatus.markError(event?.error || event?.message)
 }
@@ -75,11 +98,14 @@ addEventListener('error', onWindowError)
 addEventListener('unhandledrejection', onUnhandledRejection)
 
 function boot() {
+setBootStage('Loading control settings...')
 let controlSettings = loadControlSettings()
 const getSettings = () => controlSettings
 let contextLost = false
 let firstFrameRendered = false
 let release = () => {}
+
+setBootStage('Initializing WebGL renderer...')
 
 const renderer = createRenderer({
   qualityTier: controlSettings.qualityTier,
@@ -110,9 +136,10 @@ const ensureEnvMap = () => {
   return envMap.texture
 }
 scene.environment = initialPreset.envMap ? ensureEnvMap() : null
+setBootStage('Building procedural textures...')
 const maxAnisotropy = renderer.capabilities?.getMaxAnisotropy?.() ?? 1
 const textureSet = createProceduralTextureSet({ qualityTier: controlSettings.qualityTier, maxAnisotropy })
-const camera = new PerspectiveCamera(60, innerWidth / innerHeight, 0.2, 950)
+const camera = new PerspectiveCamera(60, Math.max(1, innerWidth) / Math.max(1, innerHeight), 0.2, 950)
 const sun = new DirectionalLight(0xffffff, 1.65)
 sun.position.set(30, 60, -20)
 sun.shadow.camera.near = 5
@@ -123,6 +150,7 @@ sun.shadow.camera.top = 80
 sun.shadow.camera.bottom = -80
 scene.add(new HemisphereLight(0xdceeff, 0x445544, 1.35), sun)
 
+setBootStage('Creating circuit & physics...')
 const world = createWorld()
 const circuit = createCircuitData()
 const circuitPhysics = createCircuitPhysics(world, circuit)
@@ -144,6 +172,7 @@ const raceSession = createRaceSession(circuit.checkpoints, {
   modeLabel: currentMode.label,
   positionLabel: aiActive ? `P1/${gridSlots.length}` : 'P1/1',
 })
+setBootStage('Spawning cars...')
 const car = createFormulaCar(world)
 const START = [gridSlots[0].x, gridSlots[0].z, gridSlots[0].yaw]
 car.reset(...START)
@@ -404,6 +433,7 @@ document.body.classList.toggle('mobile', touchMode.mobile)
 for (const type of ['blur', 'pagehide', 'orientationchange']) addEventListener(type, release)
 document.addEventListener('visibilitychange', () => document.hidden && release())
 addEventListener('beforeunload', () => {
+  clearBootWatchdog()
   removeEventListener('error', onWindowError)
   removeEventListener('unhandledrejection', onUnhandledRejection)
   renderer.disposeContextListeners?.()
@@ -507,10 +537,12 @@ const stepper = createStepper(FIXED_STEP, (dt) => {
 })
 
 addEventListener('resize', () => {
-  camera.aspect = innerWidth / innerHeight
+  const w = Math.max(1, innerWidth)
+  const h = Math.max(1, innerHeight)
+  camera.aspect = w / h
   camera.updateProjectionMatrix()
-  renderer.setSize(innerWidth, innerHeight)
-  composer.setSize(innerWidth, innerHeight)
+  renderer.setSize(w, h)
+  composer.setSize(w, h)
 })
 
 let frameMs = 16.7, debugAge = 1, windElapsed = 0
@@ -592,7 +624,13 @@ startLoop(renderer, (dt) => {
     ].join('\n')
   }
   renderer.info.reset()
-  composer.render(dt)
+  if (!firstFrameRendered) setBootStage('Rendering first frame...')
+  try {
+    composer.render(dt)
+  } catch (err) {
+    runtimeStatus.markError(err)
+    return
+  }
   if (!firstFrameRendered) {
     firstFrameRendered = true
     runtimeStatus.markReady()

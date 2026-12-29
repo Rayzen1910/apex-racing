@@ -11,42 +11,61 @@ export function createRaceOverlays(root, { onPauseToggle, onResume, onRestart, o
   root.innerHTML = `
     <div id="hit-flash" aria-hidden="true"></div>
     <button id="pause-btn" type="button" aria-label="Pause race">Pause</button>
-    <div id="countdown-overlay" hidden aria-live="assertive"><span id="countdown-text"></span></div>
+    <div id="countdown-overlay" hidden aria-live="assertive">
+      <div id="countdown-card" class="countdown-card">
+        <span id="countdown-kicker" class="countdown-kicker">LIGHTS OUT</span>
+        <span id="countdown-text"></span>
+      </div>
+      <div id="countdown-hold" class="countdown-hold">HOLD STEADY</div>
+    </div>
     <div id="pause-overlay" class="race-modal" hidden role="dialog" aria-modal="true" aria-labelledby="pause-title">
-      <div class="race-card">
-        <div id="pause-kicker" class="race-kicker">TIME TRIAL</div>
-        <h2 id="pause-title">PAUSED</h2>
+      <div class="race-card pause-card">
+        <div class="pause-head">
+          <div id="pause-kicker" class="race-kicker">TIME TRIAL</div>
+          <h2 id="pause-title">PAUSED</h2>
+        </div>
         <div class="race-actions">
           <button id="pause-resume" class="btn-primary" type="button">Resume</button>
           <button id="pause-restart" type="button">Restart</button>
           <button id="pause-controls" type="button">Controls</button>
           <button id="pause-menu" type="button">Main Menu</button>
         </div>
+        <div class="pause-footer">
+          <span>ESC / P TO RESUME</span>
+          <span class="pause-ready">READY</span>
+        </div>
       </div>
     </div>
     <div id="results-overlay" class="race-modal" hidden role="dialog" aria-modal="true" aria-labelledby="results-title">
-      <div class="race-card race-card-wide">
-        <div class="race-kicker">SESSION COMPLETE</div>
-        <h2 id="results-title">TIME TRIAL RESULTS</h2>
-        <div class="results-summary">
-          <div><span>Best Lap</span><b id="res-best">--:--.---</b></div>
-          <div><span>Total Time</span><b id="res-total">0:00.000</b></div>
-          <div><span>Valid Laps</span><b id="res-valid">0/3</b></div>
+      <div class="race-card race-card-wide results-card">
+        <div class="results-head">
+          <div>
+            <div class="race-kicker">SESSION COMPLETE</div>
+            <h2 id="results-title">TIME TRIAL RESULTS</h2>
+          </div>
         </div>
-        <table class="results-table">
-          <thead><tr><th>Lap</th><th>Time</th><th>Status</th></tr></thead>
-          <tbody id="res-laps"></tbody>
-        </table>
-        <div id="res-standings-wrap" hidden>
-          <div class="race-subhead">CLASSIFICATION</div>
+        <div class="results-body">
+          <div class="results-summary">
+            <div><span>Best Lap</span><b id="res-best">--:--.---</b></div>
+            <div><span>Total Time</span><b id="res-total">0:00.000</b></div>
+            <div><span>Valid Laps</span><b id="res-valid">0/3</b></div>
+          </div>
+          <div id="res-standings-wrap" hidden>
+            <div class="race-subhead">CLASSIFICATION</div>
+            <table class="results-table">
+              <thead><tr><th>Pos</th><th>Driver</th><th>Team</th><th>Lap</th></tr></thead>
+              <tbody id="res-standings"></tbody>
+            </table>
+          </div>
+          <div class="race-subhead">LAP BREAKDOWN</div>
           <table class="results-table">
-            <thead><tr><th>Pos</th><th>Driver</th><th>Team</th><th>Lap</th></tr></thead>
-            <tbody id="res-standings"></tbody>
+            <thead><tr><th>Lap</th><th>Time</th><th>Status</th></tr></thead>
+            <tbody id="res-laps"></tbody>
           </table>
         </div>
-        <div class="race-actions">
-          <button id="results-retry" class="btn-primary" type="button">Retry</button>
+        <div class="race-actions results-actions">
           <button id="results-menu" type="button">Main Menu</button>
+          <button id="results-retry" class="btn-primary" type="button">Retry</button>
         </div>
       </div>
     </div>`
@@ -59,6 +78,9 @@ export function createRaceOverlays(root, { onPauseToggle, onResume, onRestart, o
   const pauseKicker = root.querySelector('#pause-kicker')
   const resultsTitle = root.querySelector('#results-title')
   const countdownEl = root.querySelector('#countdown-overlay')
+  const countdownCard = root.querySelector('#countdown-card')
+  const countdownKicker = root.querySelector('#countdown-kicker')
+  const countdownHold = root.querySelector('#countdown-hold')
   const countdownText = root.querySelector('#countdown-text')
   const pauseEl = root.querySelector('#pause-overlay')
   const resultsEl = root.querySelector('#results-overlay')
@@ -148,12 +170,16 @@ export function createRaceOverlays(root, { onPauseToggle, onResume, onRestart, o
 
       if (lastCountdown !== cd) {
         lastCountdown = cd
+        const isGo = cd === 'GO'
         countdownText.textContent = cd
-        countdownText.classList.toggle('go', cd === 'GO')
-        countdownText.classList.remove('pop')
+        countdownKicker.textContent = isGo ? 'LAUNCH' : 'LIGHTS OUT'
+        countdownHold.hidden = isGo || !cd
+        countdownCard.classList.toggle('go', isGo)
+        countdownText.classList.toggle('go', isGo)
+        countdownCard.classList.remove('pop')
         if (cd) {
-          void countdownText.offsetWidth
-          countdownText.classList.add('pop')
+          void countdownCard.offsetWidth
+          countdownCard.classList.add('pop')
         }
         countdownEl.hidden = !cd || phase === 'paused' || phase === 'finished'
       }

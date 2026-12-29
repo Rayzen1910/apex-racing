@@ -1,20 +1,50 @@
 import { formatRaceTime } from './RaceOverlays.js'
 
 export function createHud(root) {
-  root.innerHTML = `<div id="dash">
-    <div id="mode-row"><span id="mode-label">TIME TRIAL</span> · <b id="pos-label">P1/1</b> · <span id="lapvalid" class="valid">VALID</span></div>
-    <div><b id="speed">0</b> km/h</div><div>Gear <b id="gear">1</b></div><div><span id="rpm"></span> rpm</div>
-    <div id="rpm-track"><div id="rpm-fill"></div></div>
-    <div>Throttle <span id="thr"></span>%</div><div>Brake <span id="brk"></span>%</div>
-    <div>Steer <input id="str" type="range" min="-1" max="1" step="0.01" disabled></div>
-    <div>Lap <b id="lap">1</b><span id="lap-total">/3</span> · CP <span id="cp">0/5</span> · <span id="laptime">0.0s</span></div>
-    <div id="time-row">Best <span id="bestlap">--:--.---</span> · Total <span id="totaltime">0:00.000</span></div>
-    <div id="src"></div></div>
-    <pre id="debug"></pre><div id="help">W/↑ throttle, S/↓ brake, A D/← → steer, Space handbrake, R reset, P/Esc pause, H debug</div>`
+  root.innerHTML = `<div class="hud-touch-wrap">
+    <div id="hud-top" aria-label="Race Timing Telemetry">
+      <div id="mode-row">
+        <span id="mode-label">TIME TRIAL</span>
+        <span class="hud-sep">·</span>
+        <b id="pos-label">P1/1</b>
+        <span id="lapvalid" class="valid">VALID</span>
+        <span class="hud-lap-meta">LAP <b id="lap">1</b><span id="lap-total">/3</span> · CP <span id="cp">0/5</span></span>
+      </div>
+      <div id="time-row">
+        <div class="hud-time-cell"><span class="hud-k">CURRENT</span><span id="laptime">0.0s</span></div>
+        <div class="hud-time-cell"><span class="hud-k">BEST LAP</span><span id="bestlap">--:--.---</span></div>
+        <div class="hud-time-cell"><span class="hud-k">RACE TIME</span><span id="totaltime">0:00.000</span></div>
+      </div>
+    </div>
+    <div id="dash" aria-label="Vehicle Telemetry">
+      <div class="dash-top">
+        <div class="dash-speed-wrap"><b id="speed">0</b><span class="hud-unit">KM/H</span></div>
+        <div class="dash-gear-box"><span class="hud-k">GEAR</span><b id="gear">1</b></div>
+      </div>
+      <div class="dash-rpm-head"><span class="hud-k">RPM</span><span id="rpm-readout"><span id="rpm">0</span> rpm</span></div>
+      <div id="rpm-track"><div id="rpm-fill"></div></div>
+      <div class="dash-inputs">
+        <div class="dash-bar-cell">
+          <div class="dash-bar-head"><span class="hud-k">THR</span><span class="hud-pct hud-pct-thr"><span id="thr">0</span>%</span></div>
+          <div class="dash-micro"><div id="thr-bar"></div></div>
+        </div>
+        <div class="dash-bar-cell">
+          <div class="dash-bar-head"><span class="hud-k">BRK</span><span class="hud-pct hud-pct-brk"><span id="brk">0</span>%</span></div>
+          <div class="dash-micro"><div id="brk-bar"></div></div>
+        </div>
+        <div class="dash-bar-cell dash-str-cell">
+          <div class="dash-bar-head"><span class="hud-k">STR</span></div>
+          <input id="str" type="range" min="-1" max="1" step="0.01" disabled>
+        </div>
+      </div>
+      <div id="src"></div>
+    </div>
+  </div>
+  <pre id="debug"></pre><div id="help">W/↑ throttle, S/↓ brake, A D/← → steer, Space handbrake, R reset, P/Esc pause, H debug</div>`
   const el = {}
   for (const id of [
     'dash', 'mode-label', 'pos-label', 'lapvalid',
-    'speed', 'gear', 'rpm', 'rpm-fill', 'thr', 'brk', 'str',
+    'speed', 'gear', 'rpm', 'rpm-fill', 'thr', 'thr-bar', 'brk', 'brk-bar', 'str',
     'lap', 'lap-total', 'cp', 'laptime', 'bestlap', 'totaltime',
     'src', 'debug',
   ]) el[id] = root.querySelector('#' + id)
@@ -36,7 +66,16 @@ export function createHud(root) {
         shown._redline = isRedline
         el.dash.classList.toggle('is-redline', isRedline)
       }
-      set('thr', Math.round(s.throttle * 100)); set('brk', Math.round(s.brake * 100))
+      const thrPct = Math.round(s.throttle * 100)
+      const brkPct = Math.round(s.brake * 100)
+      if (shown.thr !== thrPct) {
+        el.thr.textContent = shown.thr = thrPct
+        el['thr-bar'].style.width = thrPct + '%'
+      }
+      if (shown.brk !== brkPct) {
+        el.brk.textContent = shown.brk = brkPct
+        el['brk-bar'].style.width = brkPct + '%'
+      }
       set('str', Math.round(s.steer * 50) / 50, 'value'); set('src', 'Input: ' + source)
       if (raceState) {
         const lap = raceState.currentLap ?? raceState.lap ?? 1

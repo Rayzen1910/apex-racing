@@ -35,31 +35,47 @@ export function createMainMenu(root, {
   )).join('')
 
   root.innerHTML = `<div id="main-menu" class="menu-overlay" role="dialog" aria-modal="true" aria-labelledby="menu-title">
-    <div class="menu-card">
-      <div class="menu-brand">
-        <span class="race-kicker">APEX RACING</span>
-        <h1 id="menu-title">SELECT MODE</h1>
+    <header class="menu-topbar">
+      <div class="menu-topbar-brand">
+        <svg class="menu-emblem" width="32" height="24" viewBox="0 0 36 28" fill="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+          <path d="M2 24L14.5 4H21.5L9 24H2Z" fill="#E1062C"/>
+          <path d="M13 24L25.5 4H34L21.5 24H13Z" fill="#F3F5F8"/>
+        </svg>
+        <span class="menu-sys-id">PITWALL // SYS-01</span>
       </div>
-      <div class="mode-grid" role="group" aria-label="Game modes">
-        ${modeCardsHtml}
-      </div>
-      <div class="menu-meta">
-        <div class="menu-meta-group">
-          <span class="menu-label">DISTANCE</span>
-          <div class="lap-pills" role="group" aria-label="Lap count">
-            ${lapButtonsHtml}
+    </header>
+    <main class="menu-main">
+      <div class="menu-card">
+        <div class="menu-brand">
+          <span class="race-kicker">GRAND PRIX SIMULATION</span>
+          <h1 id="menu-title">APEX RACING</h1>
+          <p class="menu-tagline">Every Corner. Every Second. Every Victory.</p>
+        </div>
+        <div class="mode-grid" role="group" aria-label="Game modes">
+          ${modeCardsHtml}
+        </div>
+        <div class="menu-meta">
+          <div class="menu-meta-group">
+            <span class="menu-label">LAPS</span>
+            <div class="lap-pills" role="group" aria-label="Lap count">
+              ${lapButtonsHtml}
+            </div>
+          </div>
+          <div class="menu-record">
+            <span class="menu-label">BEST LAP</span>
+            <b id="menu-best-lap">--:--.---</b>
           </div>
         </div>
-        <div class="menu-record">
-          <span class="menu-label">BEST LAP</span>
-          <b id="menu-best-lap">--:--.---</b>
+        <div class="menu-actions">
+          <button id="menu-play" class="btn-primary" type="button">PLAY RACE</button>
+          <button id="menu-controls" type="button">CONTROLS</button>
         </div>
       </div>
-      <div class="menu-actions">
-        <button id="menu-controls" type="button">CONTROLS</button>
-        <button id="menu-play" class="btn-primary" type="button">PLAY</button>
-      </div>
-    </div>
+    </main>
+    <footer class="menu-footer">
+      <span class="menu-footer-circuit">Circuit 01 (Fictional)</span>
+      <span class="menu-footer-ver">v0.1.0</span>
+    </footer>
   </div>`
 
   const abort = new AbortController()

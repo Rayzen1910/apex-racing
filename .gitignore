@@ -5,3 +5,5 @@ dist
 __pycache__
 *.pyc
 apex-racing.zip
+screens/
+html/
