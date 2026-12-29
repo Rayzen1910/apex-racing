@@ -78,6 +78,19 @@ button:focus-visible,select:focus-visible,input:focus-visible{outline:2px solid 
 #rpm-track{position:relative;height:10px;background:var(--bg-elevated);border:1px solid var(--hairline);border-radius:var(--radius-sm);overflow:hidden;margin:0}
 #rpm-track::after{content:'';position:absolute;inset:0;background:repeating-linear-gradient(90deg,transparent 0,transparent calc(6.25% - 3px),rgba(14,17,22,.96) calc(6.25% - 3px),rgba(14,17,22,.96) 6.25%);pointer-events:none}
 #rpm-fill{height:100%;width:0%;background:var(--green);transition:width 60ms linear,background-color 80ms ease-out}
+#ers-row{display:flex;flex-wrap:wrap;align-items:center;gap:5px 6px;margin-top:-2px;font-variant-numeric:tabular-nums}
+#ers-pill{display:inline-flex;align-items:center;justify-content:center;min-width:28px;padding:2px 5px;border-radius:var(--radius);border:1px solid var(--hairline);background:var(--bg-slate);color:var(--text-muted);font:800 9px/1 var(--font-mono);letter-spacing:.08em;flex-shrink:0}
+#ers-pill.is-ov{background:var(--amber);border-color:var(--amber);color:var(--bg-carbon)}
+#ers-pill.is-rch{background:var(--green-tint);border-color:var(--green);color:var(--green-text)}
+#ers-pill.is-low{background:var(--crimson-tint);border-color:var(--crimson);color:#FF8C9F}
+#ers-track{flex:1;height:5px;min-width:36px;background:var(--bg-elevated);border:1px solid var(--hairline);border-radius:var(--radius-sm);overflow:hidden}
+#ers-fill{height:100%;width:100%;background:var(--green);transition:width 60ms linear,background-color 80ms ease-out}
+#ers-fill.is-ov{background:var(--amber)}
+#ers-fill.is-low{background:var(--crimson)}
+#ers-pct{min-width:28px;text-align:right;font:600 9px/1 var(--font-mono);color:var(--text-muted);flex-shrink:0}
+#slipstream-pill{padding:2px 5px;border-radius:var(--radius);border:1px solid rgba(22,199,132,.6);background:var(--green-tint);color:var(--green-text);font:800 9px/1 var(--font-mono);letter-spacing:.06em;white-space:nowrap;flex-shrink:0}
+#slipstream-pill.is-dirty{border-color:rgba(250,145,41,.65);background:var(--amber-tint);color:var(--amber-text)}
+#slipstream-pill[hidden]{display:none}
 .dash-inputs{display:grid;grid-template-columns:1fr 1fr 1.1fr;gap:10px;padding-top:8px;border-top:1px solid var(--hairline);align-items:end}
 .dash-bar-cell{display:flex;flex-direction:column;gap:4px}
 .dash-bar-head{display:flex;align-items:center;justify-content:space-between}
@@ -112,9 +125,24 @@ input[type=range]::-moz-range-thumb{width:10px;height:14px;background:var(--text
 /* Hit flash */
 #hit-flash{position:fixed;inset:0;z-index:15;pointer-events:none;opacity:0;box-shadow:inset 0 0 64px var(--crimson);transition:opacity 120ms ease-out}
 
-/* Damage / fire warning pill */
+/* Damage / fire warning pill & broadcast race flag banner */
 @keyframes damage-pulse{0%,100%{opacity:1}50%{opacity:.62}}
-#damage-pill{position:fixed;left:50%;top:calc(16px + env(safe-area-inset-top));transform:translateX(-50%);z-index:19;pointer-events:none;padding:5px 12px;border-radius:var(--radius);border:1px solid var(--crimson);background:rgba(42,18,25,.92);color:#FFB3BE;font:700 11px/1 var(--font-mono);letter-spacing:.1em;text-transform:uppercase;font-variant-numeric:tabular-nums;white-space:nowrap;animation:damage-pulse 720ms ease-in-out infinite}
+#flag-banner{position:fixed;left:50%;top:calc(12px + env(safe-area-inset-top));transform:translateX(-50%);z-index:19;pointer-events:none;display:inline-flex;align-items:center;gap:7px;max-width:min(360px,76vw);padding:4px 10px 4px 5px;border-radius:var(--radius);border:1px solid var(--hairline);border-left:3px solid var(--green);background:rgba(14,17,22,.92);color:var(--text-primary);font:700 10px/1.1 var(--font-mono);letter-spacing:.08em;text-transform:uppercase;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-variant-numeric:tabular-nums}
+#flag-banner[hidden]{display:none}
+#flag-chip{display:inline-flex;align-items:center;justify-content:center;padding:2px 5px;border-radius:var(--radius-sm);background:var(--green);color:var(--bg-carbon);font:800 9px/1 var(--font-mono);letter-spacing:.08em;flex-shrink:0}
+#flag-banner.flag-green{border-left-color:var(--green)}
+#flag-banner.flag-green #flag-chip{background:var(--green);color:var(--bg-carbon)}
+#flag-banner.flag-yellow{border-left-color:#FACC15}
+#flag-banner.flag-yellow #flag-chip{background:#FACC15;color:var(--bg-carbon)}
+#flag-banner.flag-double-yellow{border-left-color:var(--amber);animation:damage-pulse 520ms ease-in-out infinite}
+#flag-banner.flag-double-yellow #flag-chip{background:var(--amber);color:var(--bg-carbon)}
+#flag-banner.flag-blue{border-left-color:#38BDF8}
+#flag-banner.flag-blue #flag-chip{background:#38BDF8;color:var(--bg-carbon)}
+#flag-banner.flag-black-orange{border-left-color:var(--crimson);animation:damage-pulse 640ms ease-in-out infinite}
+#flag-banner.flag-black-orange #flag-chip{background:var(--amber);color:var(--bg-carbon)}
+#flag-banner.flag-checkered{border-left-color:var(--text-primary)}
+#flag-banner.flag-checkered #flag-chip{background:var(--text-primary);color:var(--bg-carbon)}
+#damage-pill{position:fixed;left:50%;top:calc(46px + env(safe-area-inset-top));transform:translateX(-50%);z-index:19;pointer-events:none;padding:5px 12px;border-radius:var(--radius);border:1px solid var(--crimson);background:rgba(42,18,25,.92);color:#FFB3BE;font:700 11px/1 var(--font-mono);letter-spacing:.1em;text-transform:uppercase;font-variant-numeric:tabular-nums;white-space:nowrap;animation:damage-pulse 720ms ease-in-out infinite}
 #damage-pill.is-fire{border-color:var(--amber);background:rgba(47,21,0,.92);color:var(--amber-text)}
 #damage-pill.is-exploded{border-color:var(--crimson);background:rgba(225,6,44,.92);color:#fff;animation:none}
 #damage-pill[hidden]{display:none}
@@ -138,6 +166,10 @@ body.touch .dash-gear-box{width:auto;height:auto;flex-direction:row;gap:4px;padd
 body.touch #dash #gear{font-size:14px;margin-top:0}
 body.touch .dash-rpm-head{display:none}
 body.touch #rpm-track{height:6px}
+body.touch #ers-row{gap:3px 4px;margin-top:0}
+body.touch #ers-pill,body.touch #slipstream-pill{font-size:8px;padding:1px 4px}
+body.touch #ers-pct{font-size:8px;min-width:22px}
+body.touch #ers-track{height:4px;min-width:28px}
 body.touch .dash-inputs{gap:6px;padding-top:4px}
 body.touch .dash-micro{height:4px}
 body.touch #dash input[type=range]{width:52px}
@@ -149,8 +181,12 @@ body.touch #src{display:none}
 #touch button.on{background:var(--crimson);border-color:var(--crimson);color:#fff}
 #t-throttle{right:calc(16px + env(safe-area-inset-right))}
 #t-brake{right:calc(110px + env(safe-area-inset-right))}
+#touch #t-overtake{right:calc(16px + env(safe-area-inset-right));bottom:calc(112px + env(safe-area-inset-bottom));width:66px;height:36px;border-radius:var(--radius);border:1px solid var(--green);background:rgba(14,17,22,.9);color:var(--green-text);font:800 12px/1 var(--font-display);letter-spacing:.12em}
+#touch #t-overtake.is-low{border-color:var(--hairline);color:var(--text-muted);opacity:.65}
+#touch #t-overtake.is-active,#touch #t-overtake.on{background:var(--amber);border-color:var(--amber);color:var(--bg-carbon);opacity:1}
 #touch #t-reset{bottom:auto;top:calc(8px + env(safe-area-inset-top));right:8px;width:auto;height:40px;border-radius:var(--radius);border:1px solid var(--hairline);background:rgba(24,29,37,.94);padding:0 14px;font:700 12px/1 var(--font-display);letter-spacing:.08em}
-@media (max-width:420px){#touch button{width:70px;height:70px}#t-brake{right:94px}}
+@media (max-width:420px){#touch button{width:70px;height:70px}#t-brake{right:94px}#touch #t-overtake{bottom:calc(98px + env(safe-area-inset-bottom));width:60px;height:34px}}
+@media (max-width:520px){#flag-banner{top:calc(154px + env(safe-area-inset-top));font-size:9px;padding:3px 8px 3px 4px}#damage-pill{top:calc(182px + env(safe-area-inset-top));font-size:9px;padding:4px 9px}}
 
 /* Corner utility buttons: Pause & Settings */
 #pause-btn{position:fixed;top:calc(52px + env(safe-area-inset-top));right:16px;z-index:25;background:var(--bg-slate);color:var(--text-primary);border:1px solid var(--hairline);border-radius:var(--radius);padding:7px 14px;font:700 12px/1 var(--font-display);letter-spacing:.1em;text-transform:uppercase;cursor:pointer;touch-action:manipulation;transition:background-color var(--ease-ui),border-color var(--ease-ui)}
@@ -228,6 +264,15 @@ body.touch #settings-panel{max-height:calc(100dvh - 112px - env(safe-area-inset-
 #timing-tower[hidden]{display:none}
 .tt-head{display:flex;flex-direction:column;gap:2px;padding:5px 8px;background:var(--bg-slate);border-bottom:1px solid var(--hairline)}
 .tt-mode{font:800 10px/1 var(--font-display);letter-spacing:.12em;color:var(--text-primary)}
+.tt-head-row{display:flex;align-items:center;justify-content:space-between;gap:4px}
+.tt-flag{padding:1px 4px;border-radius:var(--radius-sm);font:800 8px/1.1 var(--font-mono);letter-spacing:.05em;background:var(--bg-elevated);color:var(--text-primary);flex-shrink:0}
+.tt-flag[hidden]{display:none}
+.tt-flag.flag-green{background:var(--green);color:var(--bg-carbon)}
+.tt-flag.flag-yellow{background:#FACC15;color:var(--bg-carbon)}
+.tt-flag.flag-double-yellow{background:var(--amber);color:var(--bg-carbon)}
+.tt-flag.flag-blue{background:#38BDF8;color:var(--bg-carbon)}
+.tt-flag.flag-black-orange{background:var(--amber);color:var(--bg-carbon)}
+.tt-flag.flag-checkered{background:var(--text-primary);color:var(--bg-carbon)}
 .tt-lap{font:600 10px/1.1 var(--font-mono);letter-spacing:.06em;color:var(--text-muted)}
 .tt-list{position:relative;width:100%;overflow:hidden}
 .tt-row{position:absolute;left:0;right:0;top:0;height:var(--tt-row-h);display:grid;grid-template-columns:20px 1fr auto;align-items:center;gap:5px;padding:0 6px 0 7px;border-bottom:1px solid rgba(42,50,62,.55);border-left:3px solid transparent;transform:translateY(0);transition:transform 280ms cubic-bezier(0.22,1,0.36,1);will-change:transform}
@@ -291,7 +336,7 @@ body.touch #minimap-root{right:8px;top:calc(94px + env(safe-area-inset-top))}
 @media (max-height:480px) and (pointer:fine){#minimap-root{top:calc(88px + env(safe-area-inset-top))}}
 
 /* Main Menu Overlay — MLBB-Style Pitwall Telemetry Lobby */
-body.in-menu #hud,body.in-menu #debug,body.in-menu #help,body.in-menu #touch,body.in-menu #minimap-root,body.in-menu #minimap,body.in-menu #rival-markers-root,body.in-menu #rival-markers,body.in-menu #timing-tower-root,body.in-menu #timing-tower,body.in-menu #intro-overlay,body.in-menu #damage-pill{display:none!important}
+body.in-menu #hud,body.in-menu #debug,body.in-menu #help,body.in-menu #touch,body.in-menu #minimap-root,body.in-menu #minimap,body.in-menu #rival-markers-root,body.in-menu #rival-markers,body.in-menu #timing-tower-root,body.in-menu #timing-tower,body.in-menu #intro-overlay,body.in-menu #damage-pill,body.in-menu #flag-banner{display:none!important}
 body.in-menu #settings{top:calc(8px + env(safe-area-inset-top));right:20px;bottom:auto}
 body.in-menu #settings-panel{max-height:calc(100dvh - 64px - env(safe-area-inset-top) - env(safe-area-inset-bottom))}
 body.in-menu.touch #settings{top:calc(5px + env(safe-area-inset-top));right:10px}

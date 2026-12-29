@@ -45,6 +45,90 @@ export function computeBrakeLightState(brake = 0, speed = 0, brakeGlowEnabled = 
   return target
 }
 
+// Game-tuning 2026-style Active Aero flap angles (radians around X) & rates.
+export const ACTIVE_AERO_CONFIG = Object.freeze({
+  minSpeedMs: 36,           // m/s (~130 km/h) begin flattening on straights
+  fullSpeedMs: 68,          // m/s (~245 km/h) fully flat X-mode
+  maxSteerCorner: 0.22,     // abs steer above which flaps snap closed
+  brakeCloseThreshold: 0.08,
+  smoothOpenRate: 6.5,      // 1/s smooth open transition
+  snapCloseRate: 18.0,      // 1/s snappy close under braking / high-steer
+  rearClosedX: 0.44,
+  rearOpenX: 0.04,
+  front1ClosedX: 0.22,
+  front1OpenX: 0.06,
+  front2ClosedX: 0.36,
+  front2OpenX: 0.08,
+})
+
+// Pure helper returning desired active-aero openness in [0, 1] (0 = closed, 1 = flat).
+export function computeActiveAeroTarget(carState = null, fxState = null, cfg = ACTIVE_AERO_CONFIG) {
+  if (!carState) return 0
+  const speed = Math.max(0, Number(carState.speed) || 0)
+  const brake = Math.max(0, Math.min(1, Number(carState.brake) || 0))
+  const steer = Math.abs(Number(carState.steer) || 0)
+  const damageStage = fxState?.damageStage || 'healthy'
+  if (damageStage === 'exploded' || brake > cfg.brakeCloseThreshold || steer > cfg.maxSteerCorner) {
+    return 0
+  }
+  if (fxState?.overtakeActive && speed >= 15) return 1
+  if (speed <= cfg.minSpeedMs) return 0
+  return Math.min(1, (speed - cfg.minSpeedMs) / Math.max(1e-3, cfg.fullSpeedMs - cfg.minSpeedMs))
+}
+
+// Pure helper stepping flap openness smoothly open and snapping closed rapidly.
+export function stepActiveAero(currentOpen, targetOpen, dt, cfg = ACTIVE_AERO_CONFIG) {
+  const cur = Math.max(0, Math.min(1, Number(currentOpen) || 0))
+  const tgt = Math.max(0, Math.min(1, Number(targetOpen) || 0))
+  const step = Math.max(0, Number(dt) || 0)
+  const rate = tgt < cur ? cfg.snapCloseRate : cfg.smoothOpenRate
+  const maxDelta = rate * step
+  if (tgt > cur) return Math.min(tgt, cur + maxDelta)
+  return Math.max(tgt, cur - maxDelta)
+}
+
+// Pure helper for 4-6 Hz rear rain/harvest/hazard LED flash (unit-testable, zero alloc).
+export function computeRearLedState({
+  brake = 0,
+  harvesting = false,
+  damageStage = 'healthy',
+  phaseSec = 0,
+} = {}, out = null) {
+  const target = out ?? { intensity: 0, critical: false, blinkHz: 0 }
+  const b = Math.max(0, Math.min(1, Number(brake) || 0))
+  const isCritical = damageStage === 'fire' || damageStage === 'exploded'
+  const isDamaged = damageStage === 'smoke'
+  const t = Number(phaseSec) || 0
+  if (isCritical) {
+    const hz = 6.0
+    const on = ((t * hz) % 1 + 1) % 1 < 0.5
+    target.intensity = on ? 4.4 : 0.35
+    target.critical = true
+    target.blinkHz = hz
+  } else if (b > 0.1) {
+    const hz = 5.0
+    const on = ((t * hz) % 1 + 1) % 1 < 0.5
+    target.intensity = on ? (2.6 + b * 1.8) : 0.45
+    target.critical = false
+    target.blinkHz = hz
+  } else if (harvesting) {
+    const hz = 4.5
+    const on = ((t * hz) % 1 + 1) % 1 < 0.5
+    target.intensity = on ? 3.6 : 0.25
+    target.critical = false
+    target.blinkHz = hz
+  } else if (isDamaged) {
+    target.intensity = 0.85
+    target.critical = false
+    target.blinkHz = 0
+  } else {
+    target.intensity = 0.0
+    target.critical = false
+    target.blinkHz = 0
+  }
+  return target
+}
+
 function toCssHex(color, fallback = '#d7263d') {
   if (typeof color === 'string') return color
   if (typeof color === 'number' && Number.isFinite(color)) {
@@ -986,6 +1070,11 @@ export function createCarView(scene, cfg, livery = {}, options = {}) {
 
   const up = new Vector3(0, 1, 0), end = new Vector3(), fwd = new Vector3()
   const brakeScratch = { lightIntensity: 0, glowIntensity: 0 }
+  const ledInScratch = { brake: 0, harvesting: false, damageStage: 'healthy', phaseSec: 0 }
+  const ledOutScratch = { intensity: 0, critical: false, blinkHz: 0 }
+  let aeroOpen = 0
+  let ledPhase = ((Number(livery.number) || 0) * 0.19) % 1
+  let lastLedCritical = false
 
   return {
     chassis,
@@ -1020,7 +1109,7 @@ export function createCarView(scene, cfg, livery = {}, options = {}) {
       for (let i = 0; i < wheels.length; i++) wheels[i].visible = isCarVisible
       syncShadowFlags()
     },
-    sync(position, quaternion, vehicle, carState = null) {
+    sync(position, quaternion, vehicle, carState = null, fxState = null) {
       chassis.position.copy(position)
       chassis.quaternion.copy(quaternion)
       chassis.updateMatrixWorld()
@@ -1031,8 +1120,33 @@ export function createCarView(scene, cfg, livery = {}, options = {}) {
       }
       if (carState) {
         computeBrakeLightState(carState.brake, carState.speed, activePreset.brakeGlow, brakeScratch)
-        brakeLightMat.emissiveIntensity = activePreset.brakeLight ? brakeScratch.lightIntensity : 0.0
         brakeGlowMat.emissiveIntensity = brakeScratch.glowIntensity
+        if (fxState) {
+          const dt = Math.max(0, Math.min(0.1, Number(fxState.dt) || 0))
+          const aeroTarget = computeActiveAeroTarget(carState, fxState)
+          aeroOpen = stepActiveAero(aeroOpen, aeroTarget, dt)
+          drs.rotation.x = ACTIVE_AERO_CONFIG.rearClosedX + (ACTIVE_AERO_CONFIG.rearOpenX - ACTIVE_AERO_CONFIG.rearClosedX) * aeroOpen
+          ff1.rotation.x = ACTIVE_AERO_CONFIG.front1ClosedX + (ACTIVE_AERO_CONFIG.front1OpenX - ACTIVE_AERO_CONFIG.front1ClosedX) * aeroOpen
+          ff2.rotation.x = ACTIVE_AERO_CONFIG.front2ClosedX + (ACTIVE_AERO_CONFIG.front2OpenX - ACTIVE_AERO_CONFIG.front2ClosedX) * aeroOpen
+
+          ledPhase += dt
+          ledInScratch.brake = carState.brake
+          ledInScratch.harvesting = Boolean(fxState.harvesting)
+          ledInScratch.damageStage = fxState.damageStage || 'healthy'
+          ledInScratch.phaseSec = ledPhase
+          computeRearLedState(ledInScratch, ledOutScratch)
+          brakeLightMat.emissiveIntensity = activePreset.brakeLight ? ledOutScratch.intensity : 0.0
+          if (ledOutScratch.critical !== lastLedCritical) {
+            lastLedCritical = ledOutScratch.critical
+            brakeLightMat.emissive.setHex(lastLedCritical ? 0xff4d14 : 0xff1a2b)
+          }
+        } else {
+          brakeLightMat.emissiveIntensity = activePreset.brakeLight ? brakeScratch.lightIntensity : 0.0
+          if (lastLedCritical) {
+            lastLedCritical = false
+            brakeLightMat.emissive.setHex(0xff1a2b)
+          }
+        }
       }
       vehicle.wheelInfos.forEach((info, i) => {
         vehicle.updateWheelTransform(i)

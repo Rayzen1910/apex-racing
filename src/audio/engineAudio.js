@@ -237,7 +237,7 @@ export function createEngineAudio({
     applySettings(settings = getSettings()) {
       applyMaster(settings?.masterVolume ?? 0.7, Boolean(settings?.audioMuted))
     },
-    update(carState, { active = true } = {}) {
+    update(carState, { active = true, slipstream = 0, overtake = false } = {}) {
       if (!ctx || !initialized) return
       const s = getSettings()
       const mg = computeMasterGain(s?.masterVolume ?? 0.7, Boolean(s?.audioMuted))
@@ -247,11 +247,14 @@ export function createEngineAudio({
         return
       }
       const p = mapEngineAudioParams(carState)
+      const draftLift = slipstream > 0 ? clamp01(slipstream) * 280 : 0
+      const ovPitch = overtake ? 1.07 : 1.0
+      const ovGain = overtake ? 0.03 : 0
       const now = ctx.currentTime
-      engOscA.frequency.setTargetAtTime(p.engineFreq, now, 0.03)
-      engOscB.frequency.setTargetAtTime(p.engineHarmonicFreq, now, 0.03)
-      engFilter.frequency.setTargetAtTime(p.engineFilterFreq, now, 0.04)
-      engGain.gain.setTargetAtTime(p.engineGain, now, 0.04)
+      engOscA.frequency.setTargetAtTime(p.engineFreq * ovPitch, now, 0.03)
+      engOscB.frequency.setTargetAtTime(p.engineHarmonicFreq * ovPitch, now, 0.03)
+      engFilter.frequency.setTargetAtTime(clamp(p.engineFilterFreq + draftLift + (overtake ? 380 : 0), 220, 3200), now, 0.04)
+      engGain.gain.setTargetAtTime(clamp(p.engineGain + ovGain, 0, 0.30), now, 0.04)
       scrubFilter.frequency.setTargetAtTime(p.scrubFilterFreq, now, 0.04)
       scrubGain.gain.setTargetAtTime(p.scrubGain, now, 0.04)
     },

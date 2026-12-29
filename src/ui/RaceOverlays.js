@@ -13,6 +13,7 @@ export function formatRaceTime(seconds) {
 export function createRaceOverlays(root, { onPauseToggle, onResume, onRestart, onOpenControls, onMainMenu, onSkipIntro }) {
   root.innerHTML = `
     <div id="hit-flash" aria-hidden="true"></div>
+    <div id="flag-banner" hidden role="status" aria-live="polite"><span id="flag-chip"></span><span id="flag-text"></span></div>
     <button id="pause-btn" type="button" aria-label="Pause race">Pause</button>
     <div id="intro-overlay" hidden role="region" aria-label="Pre-race broadcast intro">
       <div class="intro-lower-third">
@@ -101,6 +102,9 @@ export function createRaceOverlays(root, { onPauseToggle, onResume, onRestart, o
   const { signal } = abort
 
   const hitFlashEl = root.querySelector('#hit-flash')
+  const flagBannerEl = root.querySelector('#flag-banner')
+  const flagChipEl = root.querySelector('#flag-chip')
+  const flagTextEl = root.querySelector('#flag-text')
   const pauseBtn = root.querySelector('#pause-btn')
   const pauseKicker = root.querySelector('#pause-kicker')
   const resultsTitle = root.querySelector('#results-title')
@@ -172,6 +176,7 @@ export function createRaceOverlays(root, { onPauseToggle, onResume, onRestart, o
   let lastModeLabel = ''
   let lastLitCount = -1
   let lastGoActive = false
+  let lastFlagKey = ''
   let renderedResultsCount = -1
   let menuOpen = false
   let flashTimer = null
@@ -255,18 +260,34 @@ export function createRaceOverlays(root, { onPauseToggle, onResume, onRestart, o
         resultsEl.hidden = true
         pauseBtn.hidden = true
         countdownEl.hidden = true
+        if (flagBannerEl) flagBannerEl.hidden = true
         if (hitFlashEl) hitFlashEl.style.opacity = '0'
         lastPhase = ''
         lastCountdown = ''
         lastLitCount = -1
         lastGoActive = false
+        lastFlagKey = ''
       }
     },
-    update(raceState, introActive = false) {
+    update(raceState, introActive = false, flagState = null) {
       if (menuOpen) return
       const phase = raceState.phase
       const cd = introActive ? '' : (raceState.countdownDisplay || '')
       const modeLabel = raceState.modeLabel || 'TIME TRIAL'
+
+      const showFlag = Boolean(flagState && flagState.flag && flagState.flag !== 'NONE' && !introActive && phase !== 'paused')
+      const flagKey = showFlag ? `${flagState.flag}|${flagState.label}|${flagState.tone}` : ''
+      if (flagKey !== lastFlagKey) {
+        lastFlagKey = flagKey
+        if (flagBannerEl) {
+          flagBannerEl.hidden = !showFlag
+          if (showFlag) {
+            flagBannerEl.className = `flag-${flagState.tone || 'none'}`
+            flagChipEl.textContent = flagState.chip || ''
+            flagTextEl.textContent = flagState.label || flagState.flag
+          }
+        }
+      }
 
       if (lastModeLabel !== modeLabel) {
         lastModeLabel = modeLabel

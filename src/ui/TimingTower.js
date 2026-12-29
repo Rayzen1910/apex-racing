@@ -76,9 +76,10 @@ export function createTimingTower(root, { maxRows = TIMING_MAX_ROWS } = {}) {
   wrap.id = 'timing-tower'
   wrap.setAttribute('aria-label', 'Live race timing tower')
   wrap.hidden = true
-  wrap.innerHTML = `<div class="tt-head"><span class="tt-mode">GRAND PRIX</span><span id="tt-lap" class="tt-lap">LAP 1 / 3</span></div><div class="tt-list"></div>`
+  wrap.innerHTML = `<div class="tt-head"><div class="tt-head-row"><span class="tt-mode">GRAND PRIX</span><span id="tt-flag" class="tt-flag" hidden></span></div><span id="tt-lap" class="tt-lap">LAP 1 / 3</span></div><div class="tt-list"></div>`
 
   const lapEl = wrap.querySelector('#tt-lap')
+  const flagEl = wrap.querySelector('#tt-flag')
   const listEl = wrap.querySelector('.tt-list')
 
   const pool = []
@@ -123,6 +124,7 @@ export function createTimingTower(root, { maxRows = TIMING_MAX_ROWS } = {}) {
   let lastLap = -1
   let lastTotalLaps = -1
   let lastActiveCount = -1
+  let lastFlagKey = ''
   let rowHeight = resolveRowHeight()
   let stamp = 0
   let flashCount = 0
@@ -225,6 +227,8 @@ export function createTimingTower(root, { maxRows = TIMING_MAX_ROWS } = {}) {
     lastLap = -1
     lastTotalLaps = -1
     lastActiveCount = -1
+    lastFlagKey = ''
+    if (flagEl) { flagEl.hidden = true; flagEl.textContent = ''; flagEl.className = 'tt-flag' }
     flashCount = 0
     for (let i = 0; i < pool.length; i++) {
       const slot = pool[i]
@@ -251,13 +255,24 @@ export function createTimingTower(root, { maxRows = TIMING_MAX_ROWS } = {}) {
   return {
     resize,
     reset,
-    update(standings, raceState, visible = false) {
+    update(standings, raceState, visible = false, flagState = null) {
       const shouldShow = Boolean(visible && Array.isArray(standings) && standings.length > 1)
       if (!shouldShow) {
         setVisible(false)
         return
       }
       setVisible(true)
+
+      const showFlag = Boolean(flagState && flagState.chip && flagState.flag && flagState.flag !== 'NONE')
+      const flagKey = showFlag ? `${flagState.chip}|${flagState.tone}` : ''
+      if (flagEl && flagKey !== lastFlagKey) {
+        lastFlagKey = flagKey
+        flagEl.hidden = !showFlag
+        if (showFlag) {
+          flagEl.textContent = flagState.chip
+          flagEl.className = `tt-flag flag-${flagState.tone || 'none'}`
+        }
+      }
 
       const lap = raceState?.currentLap ?? 1
       const totalLaps = raceState?.totalLaps ?? 3

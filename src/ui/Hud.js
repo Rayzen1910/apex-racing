@@ -23,6 +23,12 @@ export function createHud(root) {
       </div>
       <div class="dash-rpm-head"><span class="hud-k">RPM</span><span id="rpm-readout"><span id="rpm">0</span> rpm</span></div>
       <div id="rpm-track"><div id="rpm-fill"></div></div>
+      <div id="ers-row" aria-label="Overtake battery">
+        <span id="ers-pill" class="is-idle">ERS</span>
+        <div id="ers-track"><div id="ers-fill"></div></div>
+        <span id="ers-pct">100%</span>
+        <span id="slipstream-pill" hidden>SLIPSTREAM</span>
+      </div>
       <div class="dash-inputs">
         <div class="dash-bar-cell">
           <div class="dash-bar-head"><span class="hud-k">THR</span><span class="hud-pct hud-pct-thr"><span id="thr">0</span>%</span></div>
@@ -41,11 +47,12 @@ export function createHud(root) {
     </div>
   </div>
   <div id="damage-pill" hidden role="status" aria-live="polite"></div>
-  <pre id="debug"></pre><div id="help">W/↑ throttle, S/↓ brake, A D/← → steer, Space handbrake, R reset, P/Esc pause, H debug</div>`
+  <pre id="debug"></pre><div id="help">W/↑ throttle, S/↓ brake, A D/← → steer, Shift OV, Space handbrake, R reset, P/Esc pause, H debug</div>`
   const el = {}
   for (const id of [
     'dash', 'mode-label', 'pos-label', 'lapvalid',
-    'speed', 'gear', 'rpm', 'rpm-fill', 'thr', 'thr-bar', 'brk', 'brk-bar', 'str',
+    'speed', 'gear', 'rpm', 'rpm-fill', 'ers-pill', 'ers-fill', 'ers-pct', 'slipstream-pill',
+    'thr', 'thr-bar', 'brk', 'brk-bar', 'str',
     'lap', 'lap-total', 'cp', 'laptime', 'bestlap', 'totaltime',
     'src', 'damage-pill', 'debug',
   ]) el[id] = root.querySelector('#' + id)
@@ -55,7 +62,7 @@ export function createHud(root) {
   const set = (id, v, prop = 'textContent') => { if (shown[id] !== v) el[id][prop] = shown[id] = v }
   return {
     debug: el.debug,
-    update(s, source, raceState = null, maxRpm = 12500, damageState = null) {
+    update(s, source, raceState = null, maxRpm = 12500, damageState = null, ersState = null, aeroState = null) {
       set('speed', Math.round(s.kmh)); set('gear', s.gear); set('rpm', Math.round(s.rpm / 50) * 50)
       const rpmPct = Math.round(Math.max(0, Math.min(1, s.rpm / (maxRpm || 12500))) * 50) * 2
       if (shown._rpmPct !== rpmPct) {
@@ -119,6 +126,41 @@ export function createHud(root) {
           shown._dmgCls = dmgCls
           el['damage-pill'].className = dmgCls
         }
+      }
+      if (ersState) {
+        const chargePct = Math.round(Math.max(0, Math.min(100, ersState.charge ?? 0)))
+        if (shown._ersPct !== chargePct) {
+          shown._ersPct = chargePct
+          el['ers-fill'].style.width = chargePct + '%'
+          el['ers-pct'].textContent = chargePct + '%'
+        }
+        const ersMode = ersState.mode || 'IDLE'
+        const ersLabel = ersMode === 'OV' ? 'OV' : (ersMode === 'RCH' ? 'RCH' : 'ERS')
+        const ersCls = ersMode === 'OV'
+          ? 'is-ov'
+          : (ersMode === 'RCH' ? 'is-rch' : (chargePct < 10 ? 'is-low' : 'is-idle'))
+        if (shown._ersLabel !== ersLabel) {
+          shown._ersLabel = ersLabel
+          el['ers-pill'].textContent = ersLabel
+        }
+        if (shown._ersCls !== ersCls) {
+          shown._ersCls = ersCls
+          el['ers-pill'].className = ersCls
+          el['ers-fill'].className = ersCls
+        }
+      }
+      const aeroText = aeroState?.active
+        ? (aeroState.dirtyAirActive ? 'DIRTY AIR' : 'SLIPSTREAM')
+        : ''
+      const aeroHidden = aeroText === ''
+      if (shown._aeroHidden !== aeroHidden) {
+        shown._aeroHidden = aeroHidden
+        el['slipstream-pill'].hidden = aeroHidden
+      }
+      if (!aeroHidden && shown._aeroText !== aeroText) {
+        shown._aeroText = aeroText
+        el['slipstream-pill'].textContent = aeroText
+        el['slipstream-pill'].classList.toggle('is-dirty', aeroText === 'DIRTY AIR')
       }
     },
     destroy() {
