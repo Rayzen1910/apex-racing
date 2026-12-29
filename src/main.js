@@ -30,6 +30,8 @@ import {
   getGameMode,
   validateLapCount,
   validateAiCount,
+  loadDifficulty,
+  saveDifficulty,
   loadRecords,
   recordLapTime,
   recordSessionResult,
@@ -179,6 +181,7 @@ let records = loadRecords()
 let currentMode = getGameMode(DEFAULT_MODE_ID)
 let currentLaps = DEFAULT_LAP_COUNT
 let currentAiCount = DEFAULT_AI_COUNT
+let currentDifficulty = loadDifficulty()
 let activeAiCount = currentMode.aiCount > 0 ? currentAiCount : 0
 let inMenu = true
 
@@ -220,7 +223,7 @@ const ensureAiPool = (count) => {
     const aiCar = createFormulaCar(world)
     aiCar.reset(slot.x, slot.z, slot.yaw)
     const aiView = createCarView(scene, aiCar.cfg, slot.livery, { qualityTier: controlSettings.qualityTier })
-    const aiDriver = createAiDriver(circuit, slot.aiConfig)
+    const aiDriver = createAiDriver(circuit, { ...slot.aiConfig, difficulty: currentDifficulty })
     const aiTracker = createLapTracker(circuit.checkpoints)
     aiTracker.seed(aiCar.body.position.x, aiCar.body.position.z)
     aiRacers.push({
@@ -389,7 +392,11 @@ const resetAiGrid = () => {
     ai.car.reset(s.x, s.z, s.yaw)
     ai.prev.copy(ai.car.body.position)
     ai.prevQ.copy(ai.car.body.quaternion)
-    ai.driver.reset()
+    if (ai.driver.cfg.difficulty !== currentDifficulty) {
+      ai.driver.setDifficulty(currentDifficulty)
+    } else {
+      ai.driver.reset()
+    }
     ai.tracker.reset(true)
     ai.tracker.seed(ai.car.body.position.x, ai.car.body.position.z)
     ai.finished = false
@@ -428,7 +435,7 @@ const openMainMenu = () => {
   minimap.update(null, null, false)
   mainMenu.show(records)
 }
-const startMode = (modeId, lapCount, aiCount = currentAiCount) => {
+const startMode = (modeId, lapCount, aiCount = currentAiCount, difficultyId = currentDifficulty) => {
   closeSettingsIfOpen()
   release()
   lastCountdownCue = ''
@@ -438,6 +445,7 @@ const startMode = (modeId, lapCount, aiCount = currentAiCount) => {
   currentMode = getGameMode(modeId)
   currentLaps = validateLapCount(lapCount)
   currentAiCount = validateAiCount(aiCount)
+  currentDifficulty = saveDifficulty(difficultyId)
   setActiveAiCount(currentMode.aiCount > 0 ? currentAiCount : 0)
   resetCarToStart()
   resetAiGrid()
@@ -478,8 +486,12 @@ const mainMenu = createMainMenu(document.getElementById('main-menu-root'), {
   initialMode: currentMode.id,
   initialLaps: currentLaps,
   initialAiCount: currentAiCount,
+  initialDifficulty: currentDifficulty,
   initialRecords: records,
   onPlay: startMode,
+  onDifficultyChange(difficultyId) {
+    currentDifficulty = saveDifficulty(difficultyId)
+  },
   onOpenControls() {
     settingsPanel.open()
   },

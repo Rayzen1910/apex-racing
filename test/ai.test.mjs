@@ -1,8 +1,14 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { PerspectiveCamera } from 'three'
+import { Vec3 } from 'cannon-es'
 import { createCircuitData } from '../src/tracks/circuitData.js'
-import { createAiDriver } from '../src/ai/aiDriver.js'
+import { createCircuitPhysics } from '../src/tracks/circuitPhysics.js'
+import { createWorld, FIXED_STEP } from '../src/physics/createWorld.js'
+import { createFormulaCar } from '../src/vehicles/FormulaCar.js'
+import { createLapTracker } from '../src/race/lapTracker.js'
+import { DIFFICULTY_IDS } from '../src/race/gameModes.js'
+import { createAiDriver, getAiDifficultyPreset } from '../src/ai/aiDriver.js'
 import { buildGridSlots, DEFAULT_GRID_ROSTER } from '../src/ai/gridConfig.js'
 import { createStandingsTracker } from '../src/ai/standings.js'
 import { computeRivalMarkerData, projectRivalMarkerToScreen, selectClosestSameLapRivals } from '../src/ui/RivalMarkers.js'
@@ -225,26 +231,31 @@ test('standingsTracker interpolates continuous sub-meter progress between spline
   assert.ok(wrapPlayer.progress < 0 && wrapPlayer.progress > -wrapDs)
 })
 
-test('aiDriver lifts and scales braking smoothly when directly blocked ahead', () => {
+test('aiDriver prefers overtaking at 10m and scales braking smoothly when closely blocked', () => {
   const p = circuit.points[2]
   const yaw = Math.atan2(p.tx, p.tz)
 
-  const clearDriver = createAiDriver(circuit, { preferredLineOffset: 0 })
-  const farBlockDriver = createAiDriver(circuit, { preferredLineOffset: 0 })
-  const closeBlockDriver = createAiDriver(circuit, { preferredLineOffset: 0 })
+  const clearDriver = createAiDriver(circuit, { preferredLineOffset: 0, difficulty: DIFFICULTY_IDS.MEDIUM })
+  const farRivalDriver = createAiDriver(circuit, { preferredLineOffset: 0, difficulty: DIFFICULTY_IDS.MEDIUM })
+  const midBlockDriver = createAiDriver(circuit, { preferredLineOffset: 0, difficulty: DIFFICULTY_IDS.MEDIUM })
+  const closeBlockDriver = createAiDriver(circuit, { preferredLineOffset: 0, difficulty: DIFFICULTY_IDS.MEDIUM })
 
-  const rivalFar = [{ x: p.x + p.tx * 8.0, z: p.z + p.tz * 8.0 }]
-  const rivalClose = [{ x: p.x + p.tx * 3.0, z: p.z + p.tz * 3.0 }]
+  const rivalOvertake = [{ x: p.x + p.tx * 10.0, z: p.z + p.tz * 10.0 }]
+  const rivalMid = [{ x: p.x + p.tx * 4.5, z: p.z + p.tz * 4.5 }]
+  const rivalClose = [{ x: p.x + p.tx * 2.0, z: p.z + p.tz * 2.0 }]
 
   const clearOut = clearDriver.update({ x: p.x, z: p.z, yaw, speed: 30 }, [], 1 / 120)
-  const farOut = farBlockDriver.update({ x: p.x, z: p.z, yaw, speed: 30 }, rivalFar, 1 / 120)
+  const overtakeOut = farRivalDriver.update({ x: p.x, z: p.z, yaw, speed: 30 }, rivalOvertake, 1 / 120)
+  const midOut = midBlockDriver.update({ x: p.x, z: p.z, yaw, speed: 30 }, rivalMid, 1 / 120)
   const closeOut = closeBlockDriver.update({ x: p.x, z: p.z, yaw, speed: 30 }, rivalClose, 1 / 120)
 
   assert.equal(clearOut.brake, 0)
-  assert.ok(farOut.brake > 0, `expected braking when rival 8m ahead, got ${farOut.brake}`)
-  assert.ok(closeOut.brake > farOut.brake, `closer rival should brake harder: ${closeOut.brake} vs ${farOut.brake}`)
-  assert.ok(closeOut.throttle < clearOut.throttle, 'should lift throttle when blocked ahead')
-  assert.equal(closeOut.throttle, 0, 'close forward block should cut throttle completely')
+  assert.equal(overtakeOut.brake, 0, 'rival 10m ahead should trigger lane change instead of braking')
+  assert.ok(overtakeOut.throttle > 0, 'rival 10m ahead should not cut throttle to 0')
+  assert.ok(midOut.brake > 0, `expected braking when rival 4.5m ahead, got ${midOut.brake}`)
+  assert.ok(closeOut.brake > midOut.brake, `closer rival should brake harder: ${closeOut.brake} vs ${midOut.brake}`)
+  assert.ok(midOut.throttle < clearOut.throttle, 'should lift throttle when closely blocked ahead')
+  assert.equal(closeOut.throttle, 0, 'bumper-close forward block should cut throttle completely')
 })
 
 test('aiDriver avoids side-by-side rivals instead of steering into them', () => {
@@ -284,7 +295,8 @@ test('ai grid slots and preferred launch lines maintain safe clearance for all 1
       assert.ok(Math.abs(preferredLineOffset - prevOff) >= 3.0, `consecutive slots ${aiSlots[i - 1].id}/${aiSlots[i].id} share line: ${prevOff} vs ${preferredLineOffset}`)
     }
   }
-  assert.ok(maxPace - minPace >= 0.2, `pace spread too tight: ${minPace}..${maxPace}`)
+  assert.ok(minPace >= 0.84 && maxPace <= 1.0, `unexpected pace range: ${minPace}..${maxPace}`)
+  assert.ok(maxPace - minPace >= 0.10 && maxPace - minPace <= 0.16, `unexpected pace spread: ${minPace}..${maxPace}`)
 
   // Staggered 2-by-2 row spacing ensures every pair of slots has >= 9.0m separation.
   for (let i = 0; i < slots.length; i++) {
@@ -366,4 +378,86 @@ test('minimap transform keeps all scaled circuit points inside canvas bounds', (
     assert.ok(pt.x >= 13 && pt.x <= 127, `x out of padded bounds: ${pt.x}`)
     assert.ok(pt.y >= 13 && pt.y <= 127, `y out of padded bounds: ${pt.y}`)
   }
+})
+
+test('aiDriver.setDifficulty updates preset and targetSpeeds in place with safe pace clamping', () => {
+  const driver = createAiDriver(circuit, { pace: 0.98, difficulty: DIFFICULTY_IDS.EASY })
+  const easySpeeds = Float32Array.from(driver.targetSpeeds)
+  assert.equal(driver.cfg.difficulty, DIFFICULTY_IDS.EASY)
+  assert.equal(driver.cfg.maxSpeed, getAiDifficultyPreset(DIFFICULTY_IDS.EASY).maxSpeed)
+
+  driver.setDifficulty(DIFFICULTY_IDS.WORLD_CHAMPIONSHIP)
+  assert.equal(driver.cfg.difficulty, DIFFICULTY_IDS.WORLD_CHAMPIONSHIP)
+  assert.equal(driver.cfg.maxSpeed, getAiDifficultyPreset(DIFFICULTY_IDS.WORLD_CHAMPIONSHIP).maxSpeed)
+  assert.ok(driver.cfg.pace <= 1.0 && driver.cfg.pace >= 0.98, `expected safe clamped pace, got ${driver.cfg.pace}`)
+  assert.ok(driver.targetSpeeds[0] > easySpeeds[0], 'expected higher straight-line target speed on world_championship')
+
+  // Invalid difficulty falls back cleanly to medium.
+  driver.setDifficulty('bogus_tier')
+  assert.equal(driver.cfg.difficulty, DIFFICULTY_IDS.MEDIUM)
+  assert.equal(driver.cfg.maxSpeed, getAiDifficultyPreset(DIFFICULTY_IDS.MEDIUM).maxSpeed)
+})
+
+function simulateSingleAiLap(difficulty, slot) {
+  const world = createWorld()
+  createCircuitPhysics(world, circuit)
+  const car = createFormulaCar(world)
+  car.reset(circuit.start.x, circuit.start.z, circuit.start.yaw)
+  const driver = createAiDriver(circuit, { ...slot.aiConfig, difficulty })
+  const tracker = createLapTracker(circuit.checkpoints)
+  tracker.seed(car.body.position.x, car.body.position.z)
+
+  const fwdAxis = new Vec3(0, 0, 1)
+  const fwd = new Vec3()
+  let elapsed = 0
+  let topSpeed = 0
+  let resets = 0
+  let hardHits = 0
+  let lapTime = null
+
+  car.body.addEventListener('collide', (e) => {
+    const iv = Math.abs(e?.contact?.getImpactVelocityAlongNormal?.() || 0)
+    if (iv > 1.0) hardHits++
+  })
+
+  for (let step = 0; step < 120 * 90; step++) {
+    car.body.quaternion.vmult(fwdAxis, fwd)
+    const inp = driver.update(
+      { x: car.body.position.x, z: car.body.position.z, yaw: Math.atan2(fwd.x, fwd.z), speed: car.state.speed },
+      [],
+      FIXED_STEP
+    )
+    if (inp.reset) {
+      resets++
+      const rec = driver.getRecoveryPose(car.body.position.x, car.body.position.z)
+      car.reset(rec.x, rec.z, rec.yaw)
+      tracker.seed(car.body.position.x, car.body.position.z)
+    } else {
+      car.update(inp, FIXED_STEP)
+    }
+    world.step(FIXED_STEP)
+    elapsed += FIXED_STEP
+    if (car.state.speed > topSpeed) topSpeed = car.state.speed
+    if (tracker.step(car.body.position.x, car.body.position.z, FIXED_STEP).lapJustCompleted) {
+      lapTime = elapsed
+      break
+    }
+  }
+  return { lapTime, topKmh: topSpeed * 3.6, resets, hardHits }
+}
+
+test('aiDriver completes clean full laps at hard and world_championship without resets or barrier hits', () => {
+  const leadAi = DEFAULT_GRID_ROSTER[1]
+  const hard = simulateSingleAiLap(DIFFICULTY_IDS.HARD, leadAi)
+  const wc = simulateSingleAiLap(DIFFICULTY_IDS.WORLD_CHAMPIONSHIP, leadAi)
+
+  assert.ok(hard.lapTime !== null && hard.lapTime < 55, `hard DNF or too slow: ${hard.lapTime}`)
+  assert.equal(hard.resets, 0, 'hard AI should not stall/reset')
+  assert.equal(hard.hardHits, 0, 'hard AI should not hit barriers')
+
+  assert.ok(wc.lapTime !== null && wc.lapTime < 52, `world_championship DNF or too slow: ${wc.lapTime}`)
+  assert.equal(wc.resets, 0, 'world_championship AI should not stall/reset')
+  assert.equal(wc.hardHits, 0, 'world_championship AI should not hit barriers')
+  assert.ok(wc.lapTime < hard.lapTime, `expected WC (${wc.lapTime.toFixed(2)}s) faster than hard (${hard.lapTime.toFixed(2)}s)`)
+  assert.ok(wc.topKmh > hard.topKmh, `expected WC top (${wc.topKmh.toFixed(1)}) faster than hard (${hard.topKmh.toFixed(1)})`)
 })

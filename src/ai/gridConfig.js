@@ -19,7 +19,7 @@ export const DEFAULT_GRID_ROSTER = Object.freeze([
     team: 'Valkyrie Motorsport',
     isPlayer: false,
     livery: Object.freeze({ primary: 0x00a8e8, accent: 0x0e1116, helmet: 0xf5b700, compound: 'soft' }),
-    aiConfig: Object.freeze({ pace: 0.91, preferredLineOffset: 4.2 }),
+    aiConfig: Object.freeze({ pace: 0.98, preferredLineOffset: 4.2 }),
   }),
   Object.freeze({
     id: 'ai-2',
@@ -29,7 +29,7 @@ export const DEFAULT_GRID_ROSTER = Object.freeze([
     team: 'Solaris GP',
     isPlayer: false,
     livery: Object.freeze({ primary: 0xf59e0b, accent: 0x181d25, helmet: 0xffffff, compound: 'medium' }),
-    aiConfig: Object.freeze({ pace: 0.885, preferredLineOffset: -4.2 }),
+    aiConfig: Object.freeze({ pace: 0.968, preferredLineOffset: -4.2 }),
   }),
   Object.freeze({
     id: 'ai-3',
@@ -39,7 +39,7 @@ export const DEFAULT_GRID_ROSTER = Object.freeze([
     team: 'Veridian Works',
     isPlayer: false,
     livery: Object.freeze({ primary: 0x10b981, accent: 0x0e1116, helmet: 0xe5e7eb, compound: 'soft' }),
-    aiConfig: Object.freeze({ pace: 0.86, preferredLineOffset: 1.8 }),
+    aiConfig: Object.freeze({ pace: 0.956, preferredLineOffset: 1.8 }),
   }),
   Object.freeze({
     id: 'ai-4',
@@ -49,7 +49,7 @@ export const DEFAULT_GRID_ROSTER = Object.freeze([
     team: 'Nordik Aero',
     isPlayer: false,
     livery: Object.freeze({ primary: 0xe2e8f0, accent: 0x2563eb, helmet: 0x38bdf8, compound: 'medium' }),
-    aiConfig: Object.freeze({ pace: 0.835, preferredLineOffset: -1.8 }),
+    aiConfig: Object.freeze({ pace: 0.944, preferredLineOffset: -1.8 }),
   }),
   Object.freeze({
     id: 'ai-5',
@@ -59,7 +59,7 @@ export const DEFAULT_GRID_ROSTER = Object.freeze([
     team: 'Cinder Engineering',
     isPlayer: false,
     livery: Object.freeze({ primary: 0xf97316, accent: 0x111827, helmet: 0xfef08a, compound: 'hard' }),
-    aiConfig: Object.freeze({ pace: 0.81, preferredLineOffset: 4.6 }),
+    aiConfig: Object.freeze({ pace: 0.932, preferredLineOffset: 4.6 }),
   }),
   Object.freeze({
     id: 'ai-6',
@@ -69,7 +69,7 @@ export const DEFAULT_GRID_ROSTER = Object.freeze([
     team: 'Obsidian Dynamics',
     isPlayer: false,
     livery: Object.freeze({ primary: 0x8b5cf6, accent: 0xf3f5f8, helmet: 0xc4b5fd, compound: 'medium' }),
-    aiConfig: Object.freeze({ pace: 0.785, preferredLineOffset: -4.6 }),
+    aiConfig: Object.freeze({ pace: 0.92, preferredLineOffset: -4.6 }),
   }),
   Object.freeze({
     id: 'ai-7',
@@ -79,7 +79,7 @@ export const DEFAULT_GRID_ROSTER = Object.freeze([
     team: 'Kinetic Racing',
     isPlayer: false,
     livery: Object.freeze({ primary: 0xf43f5e, accent: 0x181d25, helmet: 0xfce7f3, compound: 'soft' }),
-    aiConfig: Object.freeze({ pace: 0.76, preferredLineOffset: 0.0 }),
+    aiConfig: Object.freeze({ pace: 0.908, preferredLineOffset: 0.0 }),
   }),
   Object.freeze({
     id: 'ai-8',
@@ -89,7 +89,7 @@ export const DEFAULT_GRID_ROSTER = Object.freeze([
     team: 'Azureline GP',
     isPlayer: false,
     livery: Object.freeze({ primary: 0x06b6d4, accent: 0x0f172a, helmet: 0xf8fafc, compound: 'hard' }),
-    aiConfig: Object.freeze({ pace: 0.735, preferredLineOffset: 3.2 }),
+    aiConfig: Object.freeze({ pace: 0.896, preferredLineOffset: 3.2 }),
   }),
   Object.freeze({
     id: 'ai-9',
@@ -99,7 +99,7 @@ export const DEFAULT_GRID_ROSTER = Object.freeze([
     team: 'Helios Corse',
     isPlayer: false,
     livery: Object.freeze({ primary: 0xeab308, accent: 0x111827, helmet: 0x1e293b, compound: 'medium' }),
-    aiConfig: Object.freeze({ pace: 0.71, preferredLineOffset: -3.2 }),
+    aiConfig: Object.freeze({ pace: 0.884, preferredLineOffset: -3.2 }),
   }),
   Object.freeze({
     id: 'ai-10',
@@ -109,7 +109,7 @@ export const DEFAULT_GRID_ROSTER = Object.freeze([
     team: 'Titan Foundry',
     isPlayer: false,
     livery: Object.freeze({ primary: 0x64748b, accent: 0xe1062c, helmet: 0xe2e8f0, compound: 'hard' }),
-    aiConfig: Object.freeze({ pace: 0.685, preferredLineOffset: 3.4 }),
+    aiConfig: Object.freeze({ pace: 0.872, preferredLineOffset: 3.4 }),
   }),
   Object.freeze({
     id: 'ai-11',
@@ -119,7 +119,7 @@ export const DEFAULT_GRID_ROSTER = Object.freeze([
     team: 'Meridian Sport',
     isPlayer: false,
     livery: Object.freeze({ primary: 0x84cc16, accent: 0x0e1116, helmet: 0xf1f5f9, compound: 'medium' }),
-    aiConfig: Object.freeze({ pace: 0.66, preferredLineOffset: -3.4 }),
+    aiConfig: Object.freeze({ pace: 0.86, preferredLineOffset: -3.4 }),
   }),
 ])
 

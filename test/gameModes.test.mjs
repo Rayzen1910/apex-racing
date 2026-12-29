@@ -9,19 +9,28 @@ import {
   DEFAULT_MODE_ID,
   DEFAULT_LAP_COUNT,
   DEFAULT_AI_COUNT,
+  DIFFICULTY_IDS,
+  DIFFICULTY_OPTIONS,
+  DEFAULT_DIFFICULTY_ID,
+  DIFFICULTY_STORAGE_KEY,
   GAME_MODES,
   RECORDS_STORAGE_KEY,
   getModeDefinition,
   getGameMode,
   isModePlayable,
+  getDifficultyDefinition,
   validateLapCount,
   validateAiCount,
+  validateDifficultyId,
+  loadDifficulty,
+  saveDifficulty,
   createEmptyRecords,
   loadRecords,
   saveRecords,
   recordLapTime,
   recordSessionResult,
 } from '../src/race/gameModes.js'
+import { AI_DIFFICULTY_PRESETS, getAiDifficultyPreset } from '../src/ai/aiDriver.js'
 
 function createMemoryStorage() {
   const map = new Map()
@@ -195,4 +204,59 @@ test('mode switching via raceSession.configure and restart resets state cleanly'
   assert.equal(session.state.bestLapTime, null)
   assert.equal(session.state.completedLaps.length, 0)
   assert.equal(session.state.isDrivingAllowed, false)
+})
+
+test('difficulty definitions expose 5 ordered tiers, fallback validation, and isolated persistence', () => {
+  const orderedIds = [
+    DIFFICULTY_IDS.EASY,
+    DIFFICULTY_IDS.MEDIUM,
+    DIFFICULTY_IDS.HARD,
+    DIFFICULTY_IDS.PROFESSIONAL,
+    DIFFICULTY_IDS.WORLD_CHAMPIONSHIP,
+  ]
+  assert.deepEqual(orderedIds, ['easy', 'medium', 'hard', 'professional', 'world_championship'])
+  assert.deepEqual(DIFFICULTY_OPTIONS.map((d) => d.id), orderedIds)
+  assert.deepEqual(
+    DIFFICULTY_OPTIONS.map((d) => d.label),
+    ['EASY', 'MEDIUM', 'HARD', 'PROFESSIONAL', 'WORLD CHAMPIONSHIP']
+  )
+  assert.equal(DEFAULT_DIFFICULTY_ID, DIFFICULTY_IDS.MEDIUM)
+
+  for (const id of orderedIds) {
+    assert.equal(validateDifficultyId(id), id)
+    assert.equal(getDifficultyDefinition(id)?.id, id)
+    assert.ok(AI_DIFFICULTY_PRESETS[id], `missing AI preset for ${id}`)
+  }
+  assert.equal(getDifficultyDefinition('invalid'), null)
+  assert.equal(validateDifficultyId('invalid'), DEFAULT_DIFFICULTY_ID)
+  assert.equal(validateDifficultyId(''), DEFAULT_DIFFICULTY_ID)
+  assert.equal(validateDifficultyId(null), DEFAULT_DIFFICULTY_ID)
+  assert.equal(validateDifficultyId(undefined), DEFAULT_DIFFICULTY_ID)
+  assert.equal(validateDifficultyId(123), DEFAULT_DIFFICULTY_ID)
+
+  // Monotonic scaling across easy < medium < hard < professional < world_championship.
+  for (let i = 1; i < orderedIds.length; i++) {
+    const prev = getAiDifficultyPreset(orderedIds[i - 1])
+    const curr = getAiDifficultyPreset(orderedIds[i])
+    assert.ok(curr.maxSpeed > prev.maxSpeed, `${orderedIds[i]} maxSpeed should exceed ${orderedIds[i - 1]}`)
+    assert.ok(curr.minCornerSpeed > prev.minCornerSpeed, `${orderedIds[i]} minCornerSpeed should exceed ${orderedIds[i - 1]}`)
+    assert.ok(curr.maxLatAccel > prev.maxLatAccel, `${orderedIds[i]} maxLatAccel should exceed ${orderedIds[i - 1]}`)
+    assert.ok(curr.maxBrakeDecel > prev.maxBrakeDecel, `${orderedIds[i]} maxBrakeDecel should exceed ${orderedIds[i - 1]}`)
+    assert.ok(curr.paceScale > prev.paceScale, `${orderedIds[i]} paceScale should exceed ${orderedIds[i - 1]}`)
+    assert.ok(curr.steerGain > prev.steerGain, `${orderedIds[i]} steerGain should exceed ${orderedIds[i - 1]}`)
+    assert.ok(curr.blockThrottleCap > prev.blockThrottleCap, `${orderedIds[i]} blockThrottleCap should exceed ${orderedIds[i - 1]}`)
+    assert.ok(curr.cornerThrottleLift > prev.cornerThrottleLift, `${orderedIds[i]} cornerThrottleLift should exceed ${orderedIds[i - 1]}`)
+    assert.ok(curr.blockRange < prev.blockRange, `${orderedIds[i]} blockRange should tighten vs ${orderedIds[i - 1]}`)
+  }
+
+  // Persistence does not touch records storage key.
+  const storage = createMemoryStorage()
+  recordLapTime(MODE_IDS.TIME_TRIAL, 41.2, true, storage)
+  assert.equal(loadDifficulty(storage), DEFAULT_DIFFICULTY_ID)
+  assert.equal(saveDifficulty(DIFFICULTY_IDS.HARD, storage), DIFFICULTY_IDS.HARD)
+  assert.equal(storage.getItem(DIFFICULTY_STORAGE_KEY), DIFFICULTY_IDS.HARD)
+  assert.equal(loadDifficulty(storage), DIFFICULTY_IDS.HARD)
+  storage.setItem(DIFFICULTY_STORAGE_KEY, 'corrupt_tier')
+  assert.equal(loadDifficulty(storage), DEFAULT_DIFFICULTY_ID)
+  assert.equal(loadRecords(storage).time_trial.bestLap, 41.2)
 })

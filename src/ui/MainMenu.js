@@ -3,13 +3,17 @@ import {
   MODE_IDS,
   LAP_OPTIONS,
   AI_COUNT_OPTIONS,
+  DIFFICULTY_OPTIONS,
   DEFAULT_MODE_ID,
   DEFAULT_LAP_COUNT,
   DEFAULT_AI_COUNT,
+  DEFAULT_DIFFICULTY_ID,
   getGameMode,
   isModePlayable,
+  getDifficultyDefinition,
   validateLapCount,
   validateAiCount,
+  validateDifficultyId,
   createEmptyRecords,
 } from '../race/gameModes.js'
 import { DEFAULT_GRID_ROSTER } from '../ai/gridConfig.js'
@@ -27,8 +31,10 @@ export function createMainMenu(root, {
   initialMode = DEFAULT_MODE_ID,
   initialLaps = DEFAULT_LAP_COUNT,
   initialAiCount = DEFAULT_AI_COUNT,
+  initialDifficulty = DEFAULT_DIFFICULTY_ID,
   initialRecords = createEmptyRecords(),
   onPlay,
+  onDifficultyChange,
   onOpenControls,
 } = {}) {
   const playableModes = GAME_MODES.filter((m) => m.enabled)
@@ -51,6 +57,10 @@ export function createMainMenu(root, {
 
   const aiButtonsHtml = AI_COUNT_OPTIONS.map((count) => (
     `<button class="ai-pill" type="button" data-ai-count="${count}" aria-pressed="false">${count} AI</button>`
+  )).join('')
+
+  const difficultyButtonsHtml = DIFFICULTY_OPTIONS.map((d) => (
+    `<button class="diff-pill" type="button" data-difficulty="${d.id}" aria-pressed="false" aria-label="${d.label}" title="${d.label}">${d.shortLabel}</button>`
   )).join('')
 
   const gridRowsHtml = DEFAULT_GRID_ROSTER.map((slot, i) => (
@@ -134,6 +144,16 @@ export function createMainMenu(root, {
               ${aiButtonsHtml}
             </div>
           </div>
+
+          <div id="lobby-difficulty-row" class="lobby-laps-row" hidden>
+            <div class="lobby-diff-head">
+              <span class="menu-label">DIFFICULTY</span>
+              <span id="lobby-difficulty-label" class="lobby-diff-name">MEDIUM</span>
+            </div>
+            <div class="diff-pills" role="group" aria-label="AI difficulty">
+              ${difficultyButtonsHtml}
+            </div>
+          </div>
         </div>
 
         <div id="lobby-panel-records" class="lobby-drawer" hidden>
@@ -179,7 +199,10 @@ export function createMainMenu(root, {
   const modeBtns = [...root.querySelectorAll('.mode-card')]
   const lapBtns = [...root.querySelectorAll('.lap-pill')]
   const aiBtns = [...root.querySelectorAll('.ai-pill')]
+  const diffBtns = [...root.querySelectorAll('.diff-pill')]
   const aiRowEl = root.querySelector('#lobby-ai-row')
+  const diffRowEl = root.querySelector('#lobby-difficulty-row')
+  const diffLabelEl = root.querySelector('#lobby-difficulty-label')
   const gpBadgeEl = root.querySelector('.mode-card[data-mode="grand_prix"] .mode-badge')
   const previewGpTagEl = root.querySelector('#preview-gp-tag')
   const gridRowEls = [...root.querySelectorAll('.lobby-grid-row')]
@@ -205,6 +228,7 @@ export function createMainMenu(root, {
   let selectedMode = getGameMode(initialMode).id
   let selectedLaps = validateLapCount(initialLaps)
   let selectedAiCount = validateAiCount(initialAiCount)
+  let selectedDifficulty = validateDifficultyId(initialDifficulty)
   let records = initialRecords || createEmptyRecords()
   let activeDrawer = 'mode' // 'mode' | 'records' | 'none'
   let lastInputLabel = ''
@@ -249,7 +273,13 @@ export function createMainMenu(root, {
       btn.classList.toggle('is-selected', active)
       btn.setAttribute('aria-pressed', String(active))
     }
+    for (const btn of diffBtns) {
+      const active = btn.dataset.difficulty === selectedDifficulty
+      btn.classList.toggle('is-selected', active)
+      btn.setAttribute('aria-pressed', String(active))
+    }
 
+    const diffDef = getDifficultyDefinition(selectedDifficulty) || getDifficultyDefinition(DEFAULT_DIFFICULTY_ID)
     const modeRec = records[selectedMode] || {}
     const bestLapText = formatRaceTime(modeRec.bestLap ?? null)
     bestLapEl.textContent = bestLapText
@@ -261,6 +291,8 @@ export function createMainMenu(root, {
     previewTtEl.hidden = isGp
     previewGpEl.hidden = !isGp
     aiRowEl.hidden = !isGp
+    diffRowEl.hidden = !isGp
+    if (diffLabelEl) diffLabelEl.textContent = diffDef.label
     previewGpTagEl.textContent = `${1 + selectedAiCount} CARS`
     if (gpBadgeEl) gpBadgeEl.textContent = `PLAYER + ${selectedAiCount} AI`
     for (let i = 0; i < gridRowEls.length; i++) {
@@ -270,10 +302,10 @@ export function createMainMenu(root, {
     }
 
     playMetaEl.textContent = isGp
-      ? `${modeDef.label} · ${lapsText} · ${selectedAiCount} AI`
+      ? `${modeDef.label} · ${lapsText} · ${selectedAiCount} AI · ${diffDef.label}`
       : `${modeDef.label} · ${lapsText}`
     modeNavCodeEl.textContent = isGp
-      ? `${modeDef.shortLabel} · ${selectedLaps}L · ${selectedAiCount}AI`
+      ? `${modeDef.shortLabel} ${selectedLaps}L ${selectedAiCount}AI · ${diffDef.shortLabel}`
       : `${modeDef.shortLabel} · ${selectedLaps}L`
 
     modePanel.hidden = activeDrawer !== 'mode'
@@ -314,9 +346,18 @@ export function createMainMenu(root, {
     }, { signal })
   }
 
+  for (const btn of diffBtns) {
+    btn.addEventListener('click', (e) => {
+      e.stopPropagation()
+      selectedDifficulty = validateDifficultyId(btn.dataset.difficulty)
+      onDifficultyChange?.(selectedDifficulty)
+      syncUI()
+    }, { signal })
+  }
+
   playBtn.addEventListener('click', (e) => {
     e.stopPropagation()
-    onPlay?.(selectedMode, selectedLaps, selectedAiCount)
+    onPlay?.(selectedMode, selectedLaps, selectedAiCount, selectedDifficulty)
   }, { signal })
 
   controlsBtn.addEventListener('click', (e) => {
@@ -365,14 +406,20 @@ export function createMainMenu(root, {
     isOpen() {
       return !overlay.hidden
     },
-    setSelection(modeId, lapCount, aiCount = selectedAiCount) {
+    setSelection(modeId, lapCount, aiCount = selectedAiCount, difficultyId = selectedDifficulty) {
       selectedMode = getGameMode(modeId).id
       selectedLaps = validateLapCount(lapCount)
       selectedAiCount = validateAiCount(aiCount)
+      selectedDifficulty = validateDifficultyId(difficultyId)
       syncUI()
     },
     getSelection() {
-      return { modeId: selectedMode, lapCount: selectedLaps, aiCount: selectedAiCount }
+      return {
+        modeId: selectedMode,
+        lapCount: selectedLaps,
+        aiCount: selectedAiCount,
+        difficultyId: selectedDifficulty,
+      }
     },
     updateRecords(nextRecords) {
       records = nextRecords || createEmptyRecords()

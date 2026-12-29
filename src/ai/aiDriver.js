@@ -1,27 +1,122 @@
 // Pure-JS look-ahead racing line AI driver.
 // Zero Three.js, cannon-es, or DOM imports so Node unit tests run directly.
 // Emits unified input shape: { steer: -1..1, throttle: 0..1, brake: 0..1, handbrake: 0..1, reset, source: 'ai' }.
+import { DIFFICULTY_IDS, DEFAULT_DIFFICULTY_ID, validateDifficultyId } from '../race/gameModes.js'
 
 const clamp = (v, a, b) => (v < a ? a : v > b ? b : v)
 
+const MAX_GRID_PACE = 0.98
+const MAX_SAFE_PACE = 1.0
+
+// Game-tuning AI difficulty tiers grounded against the FormulaCar drag/downforce envelope.
+export const AI_DIFFICULTY_PRESETS = Object.freeze({
+  [DIFFICULTY_IDS.EASY]: Object.freeze({
+    maxSpeed: 64,
+    minCornerSpeed: 13,
+    maxLatAccel: 15.5,
+    maxBrakeDecel: 14.0,
+    paceScale: 0.90,
+    steerGain: 2.20,
+    avoidRange: 18,
+    offsetBlendRate: 1.9,
+    blockRange: 8.5,
+    blockLatThreshold: 2.5,
+    blockThrottleCap: 0.55,
+    cornerThrottleLift: 0.72,
+    maxLookAhead: 30,
+    baseLatAccel: 15.0,
+    effBrakeDecel: 14.0,
+    aeroGripGain: 0.0038,
+  }),
+  [DIFFICULTY_IDS.MEDIUM]: Object.freeze({
+    maxSpeed: 74,
+    minCornerSpeed: 15,
+    maxLatAccel: 19.5,
+    maxBrakeDecel: 18.0,
+    paceScale: 0.97,
+    steerGain: 2.40,
+    avoidRange: 20,
+    offsetBlendRate: 2.2,
+    blockRange: 7.5,
+    blockLatThreshold: 2.4,
+    blockThrottleCap: 0.65,
+    cornerThrottleLift: 0.80,
+    maxLookAhead: 34,
+    baseLatAccel: 15.8,
+    effBrakeDecel: 17.5,
+    aeroGripGain: 0.0040,
+  }),
+  [DIFFICULTY_IDS.HARD]: Object.freeze({
+    maxSpeed: 82,
+    minCornerSpeed: 17,
+    maxLatAccel: 23.5,
+    maxBrakeDecel: 22.0,
+    paceScale: 1.03,
+    steerGain: 2.60,
+    avoidRange: 22,
+    offsetBlendRate: 2.5,
+    blockRange: 6.5,
+    blockLatThreshold: 2.3,
+    blockThrottleCap: 0.75,
+    cornerThrottleLift: 0.86,
+    maxLookAhead: 36,
+    baseLatAccel: 16.5,
+    effBrakeDecel: 19.0,
+    aeroGripGain: 0.0040,
+  }),
+  [DIFFICULTY_IDS.PROFESSIONAL]: Object.freeze({
+    maxSpeed: 88,
+    minCornerSpeed: 19,
+    maxLatAccel: 27.5,
+    maxBrakeDecel: 26.0,
+    paceScale: 1.08,
+    steerGain: 2.75,
+    avoidRange: 24,
+    offsetBlendRate: 2.8,
+    blockRange: 5.8,
+    blockLatThreshold: 2.2,
+    blockThrottleCap: 0.82,
+    cornerThrottleLift: 0.92,
+    maxLookAhead: 38,
+    baseLatAccel: 17.0,
+    effBrakeDecel: 20.5,
+    aeroGripGain: 0.0041,
+  }),
+  [DIFFICULTY_IDS.WORLD_CHAMPIONSHIP]: Object.freeze({
+    maxSpeed: 93,
+    minCornerSpeed: 21,
+    maxLatAccel: 30.5,
+    maxBrakeDecel: 29.0,
+    paceScale: 1.12,
+    steerGain: 2.90,
+    avoidRange: 26,
+    offsetBlendRate: 3.1,
+    blockRange: 5.2,
+    blockLatThreshold: 2.1,
+    blockThrottleCap: 0.88,
+    cornerThrottleLift: 0.96,
+    maxLookAhead: 40,
+    baseLatAccel: 17.3,
+    effBrakeDecel: 21.5,
+    aeroGripGain: 0.0042,
+  }),
+})
+
+export function getAiDifficultyPreset(difficultyId) {
+  const id = validateDifficultyId(difficultyId)
+  return AI_DIFFICULTY_PRESETS[id]
+}
+
 export const DEFAULT_AI_CONFIG = Object.freeze({
-  pace: 0.85,
-  maxSpeed: 62,              // m/s (~223 km/h game-tuning cap before pace scaling)
-  minCornerSpeed: 12,        // m/s (~43 km/h)
-  maxLatAccel: 14.5,         // m/s^2 game-tuning cornering grip budget
-  maxBrakeDecel: 13.0,       // m/s^2 braking deceleration for look-ahead profile
+  difficulty: DEFAULT_DIFFICULTY_ID,
+  pace: 0.92,
+  ...AI_DIFFICULTY_PRESETS[DEFAULT_DIFFICULTY_ID],
   baseLookAhead: 12,         // m
   lookAheadGain: 0.36,       // s * speed
   minLookAhead: 10,          // m
-  maxLookAhead: 30,          // m
-  steerGain: 2.35,           // proportional gain from heading error (rad) to [-1, 1]
   speedDeadband: 1.5,        // m/s
-  avoidRange: 18,            // m ahead to begin gentle overtaking offset
   avoidLatThreshold: 4.4,    // m lateral proximity to trigger offset / block turn-in
   avoidOffset: 3.0,          // m target lateral shift (clamped inside maxSafeOffset)
-  blockRange: 10.5,          // m ahead to begin throttle lift / smooth braking
-  blockLatThreshold: 2.8,    // m lateral window for direct forward blocking
-  offsetBlendRate: 1.8,      // gentle lateral lane blend rate (1/s)
   steerSmoothRate: 12.0,     // mild steering smoothing rate (1/s)
   launchHoldDuration: 2.5,   // s to hold staggered launch lanes after start/reset
   preferredLineOffset: 0,    // m subtle racing line preference
@@ -29,14 +124,35 @@ export const DEFAULT_AI_CONFIG = Object.freeze({
   stuckTimeout: 2.6,         // s before safe reset pulse
 })
 
+export function resolveAiConfig(difficultyId = DEFAULT_DIFFICULTY_ID, overrides = {}) {
+  const diffId = validateDifficultyId(difficultyId)
+  const preset = AI_DIFFICULTY_PRESETS[diffId]
+  const basePace = Number.isFinite(overrides.pace) ? overrides.pace : DEFAULT_AI_CONFIG.pace
+  const explicitPaceScale = Number.isFinite(overrides.paceScale) ? overrides.paceScale : preset.paceScale
+  const safeScale = Math.min(explicitPaceScale, MAX_SAFE_PACE / MAX_GRID_PACE)
+  const effectivePace = clamp(basePace * safeScale, 0.70, MAX_SAFE_PACE)
+  return {
+    ...DEFAULT_AI_CONFIG,
+    ...preset,
+    ...overrides,
+    difficulty: diffId,
+    paceScale: explicitPaceScale,
+    pace: effectivePace,
+  }
+}
+
 export function createAiDriver(circuit, overrides = {}) {
-  const cfg = { ...DEFAULT_AI_CONFIG, ...overrides }
+  const baseOverrides = { ...overrides }
+  const initialDifficulty = validateDifficultyId(baseOverrides.difficulty)
+  delete baseOverrides.difficulty
+
+  const cfg = resolveAiConfig(initialDifficulty, baseOverrides)
   const pts = circuit.points
   const n = pts.length
   const segLen = circuit.length / n
   const maxSafeOffset = Math.max(1.0, circuit.halfWidth - 2.6)
 
-  // Precompute signed curvature and braking-adjusted target speed per spline point.
+  // Precompute curvature once and reuse speed buffer across difficulty updates.
   const curvature = new Float32Array(n)
   const targetSpeeds = new Float32Array(n)
   for (let i = 0; i < n; i++) {
@@ -45,23 +161,34 @@ export function createAiDriver(circuit, overrides = {}) {
     const dtx = next.tx - prev.tx
     const dtz = next.tz - prev.tz
     const ds = Math.max(1e-3, 2 * segLen)
-    const k = Math.hypot(dtx, dtz) / ds
-    curvature[i] = k
-    const vCurve = Math.sqrt(cfg.maxLatAccel / Math.max(k, 1e-4))
-    targetSpeeds[i] = clamp(vCurve, cfg.minCornerSpeed, cfg.maxSpeed)
+    curvature[i] = Math.hypot(dtx, dtz) / ds
   }
 
-  // Backward braking pass (2 laps around closed loop) so AI brakes BEFORE corners.
-  for (let pass = 0; pass < 2; pass++) {
-    for (let i = n - 1; i >= 0; i--) {
-      const next = (i + 1) % n
-      const vNext = targetSpeeds[next]
-      const vAllowed = Math.sqrt(vNext * vNext + 2 * cfg.maxBrakeDecel * segLen)
-      if (vAllowed < targetSpeeds[i]) {
-        targetSpeeds[i] = vAllowed
+  function rebuildTargetSpeeds() {
+    // Bound low-speed cornering by mechanical grip while scaling fast sweepers with downforce.
+    const baseLat = Math.min(cfg.maxLatAccel, cfg.baseLatAccel ?? cfg.maxLatAccel)
+    const aeroGain = cfg.aeroGripGain ?? 0
+    for (let i = 0; i < n; i++) {
+      const k = Math.max(curvature[i], 1e-4)
+      const vAero = k > aeroGain ? Math.sqrt(baseLat / (k - aeroGain)) : cfg.maxSpeed
+      const vCap = Math.sqrt(cfg.maxLatAccel / k)
+      targetSpeeds[i] = clamp(Math.min(vAero, vCap), cfg.minCornerSpeed, cfg.maxSpeed)
+    }
+
+    // Backward braking pass (3 laps around closed loop) so AI brakes BEFORE corners.
+    const decel = Math.min(cfg.maxBrakeDecel, cfg.effBrakeDecel ?? cfg.maxBrakeDecel)
+    for (let pass = 0; pass < 3; pass++) {
+      for (let i = n - 1; i >= 0; i--) {
+        const next = (i + 1) % n
+        const vNext = targetSpeeds[next]
+        const vAllowed = Math.sqrt(vNext * vNext + 2 * decel * segLen)
+        if (vAllowed < targetSpeeds[i]) {
+          targetSpeeds[i] = vAllowed
+        }
       }
     }
   }
+  rebuildTargetSpeeds()
 
   // Reusable output object (zero per-frame allocations).
   const out = {
@@ -141,6 +268,13 @@ export function createAiDriver(circuit, overrides = {}) {
     out.source = 'ai'
   }
 
+  function setDifficulty(difficultyId) {
+    const nextCfg = resolveAiConfig(difficultyId, baseOverrides)
+    Object.assign(cfg, nextCfg)
+    rebuildTargetSpeeds()
+    reset()
+  }
+
   function update(pose, rivals, dt = 1 / 120) {
     const x = pose.x
     const z = pose.z
@@ -176,22 +310,27 @@ export function createAiDriver(circuit, overrides = {}) {
     const targetIdx = (idx + stepsAhead) % n
     const tp = pts[targetIdx]
 
-    // Forward & right vectors matching FormulaCar (+Z forward, +X left, right = (-sin? Wait: forward=(sin(yaw),cos(yaw)), right=(-cos(yaw),sin(yaw)))).
+    // Forward & right vectors matching FormulaCar (+Z forward, +X left, right=(-cos(yaw),sin(yaw))).
     const fwdX = Math.sin(yaw)
     const fwdZ = Math.cos(yaw)
     const rightX = -fwdZ
     const rightZ = fwdX
 
-    // Gentle lateral overtaking/avoidance offset and forward-blocking brake check.
+    // Fade preferred line offset toward centerline on tight corners when clear to prevent wide exits.
     const maxAvoid = Math.min(cfg.avoidOffset, maxSafeOffset)
     const inLaunchHold = raceTime < cfg.launchHoldDuration
-    let desiredOffset = cfg.preferredLineOffset
+    const kNear = curvature[idx]
+    const kAhead = curvature[(idx + 2) % n]
+    const cornerK = kNear > kAhead ? kNear : kAhead
+    const cornerFade = inLaunchHold ? 1 : clamp(1 - (cornerK - 0.008) / 0.012, 0, 1)
+    let desiredOffset = cfg.preferredLineOffset * cornerFade
     let blockBrake = 0
     let blockThrottleCap = 1
     if (rivals && rivals.length > 0) {
       let nearestAhead = cfg.avoidRange
       let avoidDir = 0
       let sideBySideBlock = 0
+      const blockSpan = Math.max(0.5, cfg.blockRange - 0.5)
       for (let i = 0; i < rivals.length; i++) {
         const r = rivals[i]
         const rx = r.x - x
@@ -210,12 +349,13 @@ export function createAiDriver(circuit, overrides = {}) {
           }
         }
 
-        // Smooth forward-blocking throttle lift / braking when directly ahead.
+        // Progressive close-range blocking lift / braking; prefer lane changes farther out.
         if (ahead > 0.5 && ahead < cfg.blockRange && absLat < cfg.blockLatThreshold) {
-          const t = clamp((cfg.blockRange - ahead) / (cfg.blockRange - 0.5), 0, 1)
-          const b = t * t * 0.85 + t * 0.15
+          const t = clamp((cfg.blockRange - ahead) / blockSpan, 0, 1)
+          const bt = t > 0.25 ? (t - 0.25) / 0.75 : 0
+          const b = bt * bt * 0.9
           if (b > blockBrake) blockBrake = b
-          const cap = clamp(1 - t * 1.25, 0, 0.8)
+          const cap = t > 0.7 ? 0 : 1 - t * (1 - cfg.blockThrottleCap)
           if (cap < blockThrottleCap) blockThrottleCap = cap
         }
       }
@@ -268,15 +408,15 @@ export function createAiDriver(circuit, overrides = {}) {
 
     // Lift slightly when steering hard at speed to stabilize corner entry.
     if (Math.abs(out.steer) > 0.75 && speed > 18) {
-      out.throttle *= 0.65
+      out.throttle *= cfg.cornerThrottleLift
     }
 
-    // Apply forward-blocking lift / smooth brake when a rival is directly ahead.
-    if (blockBrake > 0) {
+    // Apply close-range blocking lift / braking when a rival is directly ahead.
+    if (blockBrake > 0 || blockThrottleCap < 1) {
       out.throttle = Math.min(out.throttle, blockThrottleCap)
       if (speed > 2) {
-        out.brake = Math.max(out.brake, blockBrake)
-        if (blockBrake > 0.35) out.throttle = 0
+        if (blockBrake > 0) out.brake = Math.max(out.brake, blockBrake)
+        if (blockThrottleCap === 0) out.throttle = 0
       }
     }
 
@@ -292,6 +432,7 @@ export function createAiDriver(circuit, overrides = {}) {
     targetSpeeds,
     update,
     reset,
+    setDifficulty,
     getNearestIndex: () => lastIdx,
     getRecoveryPose(x, z) {
       const i = findNearestIndex(x, z)

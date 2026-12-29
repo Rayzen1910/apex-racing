@@ -9,10 +9,49 @@ export const MODE_IDS = Object.freeze({
 
 export const LAP_OPTIONS = Object.freeze([1, 3, 5])
 export const AI_COUNT_OPTIONS = Object.freeze([1, 3, 5, 9, 11])
+export const DIFFICULTY_IDS = Object.freeze({
+  EASY: 'easy',
+  MEDIUM: 'medium',
+  HARD: 'hard',
+  PROFESSIONAL: 'professional',
+  WORLD_CHAMPIONSHIP: 'world_championship',
+})
 export const DEFAULT_MODE_ID = MODE_IDS.TIME_TRIAL
 export const DEFAULT_LAP_COUNT = 3
 export const DEFAULT_AI_COUNT = 3
+export const DEFAULT_DIFFICULTY_ID = DIFFICULTY_IDS.MEDIUM
 export const RECORDS_STORAGE_KEY = 'APEX_RACING_RECORDS_V1'
+export const DIFFICULTY_STORAGE_KEY = 'APEX_RACING_DIFFICULTY_V1'
+
+export const DIFFICULTY_OPTIONS = Object.freeze([
+  Object.freeze({
+    id: DIFFICULTY_IDS.EASY,
+    label: 'EASY',
+    shortLabel: 'EASY',
+  }),
+  Object.freeze({
+    id: DIFFICULTY_IDS.MEDIUM,
+    label: 'MEDIUM',
+    shortLabel: 'MED',
+  }),
+  Object.freeze({
+    id: DIFFICULTY_IDS.HARD,
+    label: 'HARD',
+    shortLabel: 'HARD',
+  }),
+  Object.freeze({
+    id: DIFFICULTY_IDS.PROFESSIONAL,
+    label: 'PROFESSIONAL',
+    shortLabel: 'PRO',
+  }),
+  Object.freeze({
+    id: DIFFICULTY_IDS.WORLD_CHAMPIONSHIP,
+    label: 'WORLD CHAMPIONSHIP',
+    shortLabel: 'WC',
+  }),
+])
+
+const DIFFICULTY_MAP = new Map(DIFFICULTY_OPTIONS.map((d) => [d.id, d]))
 
 export const GAME_MODES = Object.freeze([
   Object.freeze({
@@ -72,6 +111,35 @@ export function validateLapCount(laps) {
 export function validateAiCount(aiCount) {
   const n = Number(aiCount)
   return Number.isInteger(n) && AI_COUNT_OPTIONS.includes(n) ? n : DEFAULT_AI_COUNT
+}
+
+export function getDifficultyDefinition(difficultyId) {
+  return DIFFICULTY_MAP.get(difficultyId) ?? null
+}
+
+export function validateDifficultyId(difficultyId) {
+  return typeof difficultyId === 'string' && DIFFICULTY_MAP.has(difficultyId)
+    ? difficultyId
+    : DEFAULT_DIFFICULTY_ID
+}
+
+export function loadDifficulty(storage = getDefaultStorage()) {
+  try {
+    const raw = storage?.getItem(DIFFICULTY_STORAGE_KEY)
+    return validateDifficultyId(raw)
+  } catch {
+    return DEFAULT_DIFFICULTY_ID
+  }
+}
+
+export function saveDifficulty(difficultyId, storage = getDefaultStorage()) {
+  const clean = validateDifficultyId(difficultyId)
+  try {
+    storage?.setItem(DIFFICULTY_STORAGE_KEY, clean)
+  } catch {
+    // Ignore storage quota or privacy-mode errors
+  }
+  return clean
 }
 
 export function createEmptyRecords() {
