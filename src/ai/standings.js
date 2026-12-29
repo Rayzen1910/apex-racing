@@ -1,6 +1,22 @@
 // Pure-JS live race standings calculator.
 // Zero per-frame allocations inside update().
 
+function toCssHex(color, fallback = '#E1062C') {
+  if (typeof color === 'string' && color.length > 0) return color
+  if (typeof color === 'number' && Number.isFinite(color)) {
+    return `#${(color & 0xffffff).toString(16).padStart(6, '0').toUpperCase()}`
+  }
+  return fallback
+}
+
+function resolveCode(racer) {
+  if (typeof racer.code === 'string' && racer.code.trim().length > 0) {
+    return racer.code.trim().toUpperCase().slice(0, 3)
+  }
+  const cleaned = String(racer.name || 'DRV').replace(/[^a-zA-Z0-9]/g, '').toUpperCase()
+  return cleaned.slice(0, 3) || 'DRV'
+}
+
 export function createStandingsTracker(circuit, racers) {
   const pts = circuit.points
   const n = pts.length
@@ -11,6 +27,9 @@ export function createStandingsTracker(circuit, racers) {
   const entries = racers.map((r, i) => ({
     id: r.id,
     name: r.name,
+    code: resolveCode(r),
+    number: Number.isFinite(Number(r.number)) ? Number(r.number) : (r.gridIndex ?? i) + 1,
+    color: toCssHex(r.color ?? r.livery?.primary),
     team: r.team,
     isPlayer: Boolean(r.isPlayer),
     gridIndex: r.gridIndex ?? i,

@@ -3,7 +3,8 @@ import { Scene, Color, Fog, PerspectiveCamera, HemisphereLight, DirectionalLight
 import { startLoop } from './core/Loop.js'
 import { createRuntimeStatus, RUNTIME_STATES } from './core/runtimeStatus.js'
 import { createRenderer } from './rendering/createRenderer.js'
-import { createChaseCamera } from './rendering/ChaseCamera.js'
+import { createChaseCamera, BASE_FOV } from './rendering/ChaseCamera.js'
+import { createBroadcastIntro, INTRO_MODES } from './camera/broadcastIntro.js'
 import { createProceduralTextureSet } from './rendering/proceduralTextures.js'
 import { createSkyDome, createProceduralEnvMap, createSunGlareSprite } from './rendering/skyEnvironment.js'
 import { createWorld, FIXED_STEP } from './physics/createWorld.js'
@@ -30,6 +31,7 @@ import {
   getGameMode,
   validateLapCount,
   validateAiCount,
+  getDifficultyDefinition,
   loadDifficulty,
   saveDifficulty,
   loadRecords,
@@ -42,6 +44,7 @@ import { createAiDriver } from './ai/aiDriver.js'
 import { createStandingsTracker } from './ai/standings.js'
 import { createHud } from './ui/Hud.js'
 import { createRaceOverlays } from './ui/RaceOverlays.js'
+import { createTimingTower } from './ui/TimingTower.js'
 import { createMainMenu } from './ui/MainMenu.js'
 import { createRivalMarkers } from './ui/RivalMarkers.js'
 import { createMinimap } from './ui/Minimap.js'
@@ -336,6 +339,7 @@ const gamepad = createGamepadSource({
 const controls = createInput([keyboard, touch, gamepad], { getSettings })
 const telemetry = createTelemetry()
 const hud = createHud(document.getElementById('hud'))
+const timingTower = createTimingTower(document.getElementById('timing-tower-root'), { maxRows: gridSlots.length })
 const rivalMarkers = createRivalMarkers(document.getElementById('rival-markers-root'), { maxMarkers: maxAiCount, maxVisible: 5 })
 const minimap = createMinimap(document.getElementById('minimap-root'), circuit)
 const settingsPanel = createSettingsPanel(document.getElementById('settings'), {
@@ -403,9 +407,61 @@ const resetAiGrid = () => {
     ai.finishTime = Infinity
   }
 }
+const broadcastIntro = createBroadcastIntro(camera)
+const CIRCUIT_DISPLAY_NAME = 'CIRCUIT 01'
+const toCssHex = (color, fallback = '#E1062C') => (
+  typeof color === 'string' && color.length > 0
+    ? color
+    : (typeof color === 'number' && Number.isFinite(color)
+      ? `#${(color & 0xffffff).toString(16).padStart(6, '0').toUpperCase()}`
+      : fallback)
+)
+const syncAllViewsToBodies = () => {
+  view.sync(car.body.position, car.body.quaternion, car.vehicle, car.state)
+  for (let i = 0; i < activeAiCount; i++) {
+    const ai = aiRacers[i]
+    ai.view.sync(ai.car.body.position, ai.car.body.quaternion, ai.car.vehicle, ai.car.state)
+  }
+}
+const handoffFromIntro = () => {
+  release()
+  lastCountdownCue = ''
+  overlays.hideIntro(false)
+  camera.fov = BASE_FOV
+  camera.updateProjectionMatrix()
+  view.sync(car.body.position, car.body.quaternion, car.vehicle, car.state)
+  chase.snap()
+  chase.update(view.chassis, 0, 0.016)
+}
+const cancelIntro = (immediate = true) => {
+  if (broadcastIntro.active) broadcastIntro.cancel()
+  overlays.hideIntro(immediate)
+}
+const skipIntro = () => {
+  if (!broadcastIntro.active) return false
+  return broadcastIntro.skip()
+}
+const beginIntro = (mode) => {
+  const diffDef = getDifficultyDefinition(currentDifficulty)
+  const playerSlot = gridSlots[0]
+  syncAllViewsToBodies()
+  broadcastIntro.start(mode, handoffFromIntro)
+  broadcastIntro.step(0, car.body.position.x, car.body.position.y, car.body.position.z, START[2])
+  overlays.showIntro({
+    modeLabel: currentMode.label,
+    circuitName: CIRCUIT_DISPLAY_NAME,
+    meta: `${currentLaps} ${currentLaps === 1 ? 'LAP' : 'LAPS'} · ${activeAiCount} AI · ${diffDef?.label || 'MEDIUM'}`,
+    position: raceSession.state.positionLabel.split('/')[0] || 'P1',
+    number: playerSlot.number ?? 1,
+    code: playerSlot.code || 'APX',
+    color: toCssHex(playerSlot.livery?.primary),
+  })
+}
+
 const doRestart = () => {
   closeSettingsIfOpen()
   release()
+  cancelIntro(true)
   lastCountdownCue = ''
   engineAudio.resetDebounce()
   trackParticles.clear()
@@ -413,20 +469,41 @@ const doRestart = () => {
   resetCarToStart()
   resetAiGrid()
   standingsByAiCount.get(activeAiCount)?.reset()
+  timingTower.reset()
   raceSession.restart(car.body.position.x, car.body.position.z)
+  prevPhase = raceSession.state.phase
   updateStandings()
+  if (activeAiCount > 0) {
+    beginIntro(INTRO_MODES.SHORT)
+  } else {
+    syncAllViewsToBodies()
+    camera.fov = BASE_FOV
+    camera.updateProjectionMatrix()
+    chase.snap()
+    chase.update(view.chassis, 0, 0.016)
+  }
 }
 const doPauseToggle = () => {
   if (inMenu) return
+  if (broadcastIntro.active) {
+    cancelIntro(true)
+    camera.fov = BASE_FOV
+    camera.updateProjectionMatrix()
+    chase.snap()
+    chase.update(view.chassis, 0, 0.016)
+  }
   if (raceSession.togglePause()) release()
 }
 const openMainMenu = () => {
   closeSettingsIfOpen()
   release()
+  cancelIntro(true)
   trackParticles.clear()
   skidmarks.clear()
   resetCarToStart()
   setActiveAiCount(0)
+  timingTower.reset()
+  timingTower.update(null, null, false)
   menuOrbitTime = 0
   inMenu = true
   document.body.classList.add('in-menu')
@@ -438,6 +515,7 @@ const openMainMenu = () => {
 const startMode = (modeId, lapCount, aiCount = currentAiCount, difficultyId = currentDifficulty) => {
   closeSettingsIfOpen()
   release()
+  cancelIntro(true)
   lastCountdownCue = ''
   engineAudio.resetDebounce()
   trackParticles.clear()
@@ -450,6 +528,7 @@ const startMode = (modeId, lapCount, aiCount = currentAiCount, difficultyId = cu
   resetCarToStart()
   resetAiGrid()
   standingsByAiCount.get(activeAiCount)?.reset()
+  timingTower.reset()
   raceSession.configure({
     totalLaps: currentLaps,
     modeLabel: currentMode.label,
@@ -462,11 +541,15 @@ const startMode = (modeId, lapCount, aiCount = currentAiCount, difficultyId = cu
   document.body.classList.remove('in-menu')
   mainMenu.hide()
   overlays.setMenuOpen(false)
-  camera.fov = 60
-  camera.updateProjectionMatrix()
-  view.sync(car.body.position, car.body.quaternion, car.vehicle, car.state)
-  chase.snap()
-  chase.update(view.chassis, 0, 0.016)
+  if (activeAiCount > 0) {
+    beginIntro(INTRO_MODES.FULL)
+  } else {
+    camera.fov = BASE_FOV
+    camera.updateProjectionMatrix()
+    syncAllViewsToBodies()
+    chase.snap()
+    chase.update(view.chassis, 0, 0.016)
+  }
 }
 const overlays = createRaceOverlays(document.getElementById('overlays'), {
   onPauseToggle: doPauseToggle,
@@ -479,6 +562,7 @@ const overlays = createRaceOverlays(document.getElementById('overlays'), {
     settingsPanel.open()
   },
   onMainMenu: openMainMenu,
+  onSkipIntro: skipIntro,
 })
 document.body.classList.toggle('in-menu', inMenu)
 overlays.setMenuOpen(inMenu)
@@ -505,6 +589,7 @@ const touchMode = createTouchMode({
     debugWanted = !hud.debug.hidden
     hud.debug.hidden = true
     touchControls = createTouchControls(document.getElementById('touch'), touch)
+    timingTower.resize()
     minimap.resize()
   },
   onHide() {
@@ -512,16 +597,23 @@ const touchMode = createTouchMode({
     hud.debug.hidden = !debugWanted
     touchControls.destroy()
     touchControls = null
+    timingTower.resize()
     minimap.resize()
   },
 })
 document.body.classList.toggle('mobile', touchMode.mobile)
 for (const type of ['blur', 'pagehide', 'orientationchange']) addEventListener(type, release)
 document.addEventListener('visibilitychange', () => document.hidden && release())
-addEventListener('beforeunload', () => {
+let disposed = false
+const dispose = () => {
+  if (disposed) return
+  disposed = true
+  cancelIntro(true)
   clearBootWatchdog()
   removeEventListener('error', onWindowError)
   removeEventListener('unhandledrejection', onUnhandledRejection)
+  removeEventListener('resize', onResize)
+  removeEventListener('keydown', onGlobalKeydown)
   renderer.disposeContextListeners?.()
   engineAudio.dispose()
   composer.dispose()
@@ -533,17 +625,28 @@ addEventListener('beforeunload', () => {
   skyDome.dispose()
   circuitView.dispose()
   view.dispose()
+  timingTower.destroy()
   rivalMarkers.destroy()
   minimap.destroy()
+  overlays.destroy()
   for (let i = 0; i < aiRacers.length; i++) aiRacers[i].view.dispose()
-})
-addEventListener('keydown', (e) => {
+}
+window.dispose = dispose
+addEventListener('beforeunload', dispose)
+const onGlobalKeydown = (e) => {
   if (e.repeat || e.ctrlKey || e.metaKey) return
+  if (!inMenu && broadcastIntro.active && (e.code === 'Space' || e.code === 'Enter')) {
+    e.preventDefault()
+    e.stopPropagation()
+    skipIntro()
+    return
+  }
   if (e.code === 'Escape' || e.code === 'KeyP') {
     e.preventDefault()
     doPauseToggle()
   }
-})
+}
+addEventListener('keydown', onGlobalKeydown)
 
 let input = controls.read()
 const GATED_INPUT = { throttle: 0, brake: 1, steer: 0, handbrake: false, reset: false, source: '' }
@@ -555,7 +658,7 @@ let prevPhase = raceSession.state.phase
 let lastCountdownCue = ''
 const audioTickOpts = { active: false }
 car.body.addEventListener('collide', (e) => {
-  if (inMenu || raceSession.state.phase !== RACE_PHASES.RUNNING) return
+  if (inMenu || broadcastIntro.active || raceSession.state.phase !== RACE_PHASES.RUNNING) return
   const rawVel = e?.contact?.getImpactVelocityAlongNormal?.()
   const impactSpeed = Math.abs(Number(rawVel) || 0)
   const intensity = engineAudio.playCollision(impactSpeed)
@@ -625,15 +728,17 @@ const stepper = createStepper(FIXED_STEP, (dt) => {
   updateStandings()
 })
 
-addEventListener('resize', () => {
+const onResize = () => {
   const w = Math.max(1, innerWidth)
   const h = Math.max(1, innerHeight)
   camera.aspect = w / h
   camera.updateProjectionMatrix()
   renderer.setSize(w, h)
   composer.setSize(w, h)
+  timingTower.resize()
   minimap.resize()
-})
+}
+addEventListener('resize', onResize)
 
 let frameMs = 16.7, debugAge = 1, windElapsed = 0, menuOrbitTime = 0
 const updateLobbyCamera = (dt) => {
@@ -657,39 +762,45 @@ startLoop(renderer, (dt) => {
   if (contextLost || runtimeStatus.getState().state === RUNTIME_STATES.ERROR) return
   input = controls.read()
   const phase = raceSession.state.phase
-  if (!inMenu && phase === RACE_PHASES.RUNNING && input.reset) {
+  if (!inMenu && !broadcastIntro.active && phase === RACE_PHASES.RUNNING && input.reset) {
     resetCarToStart()
     raceSession.resetCurrentLap(car.body.position.x, car.body.position.z)
   }
   if (!inMenu && phase !== RACE_PHASES.PAUSED) {
-    activeInput = phase === RACE_PHASES.RUNNING ? input : GATED_INPUT
-    const alpha = stepper(dt)
-    if (prevPhase !== RACE_PHASES.FINISHED && raceSession.state.phase === RACE_PHASES.FINISHED) {
-      release()
-      engineAudio.playFinishCue()
-      const playerStanding = raceSession.state.standings?.find((r) => r.isPlayer)
-      const saved = recordSessionResult(currentMode.id, {
-        lapCount: currentLaps,
-        totalTime: raceSession.state.totalTime,
-        bestLapTime: raceSession.state.bestLapTime,
-        validLaps: raceSession.state.validLaps,
-        position: playerStanding?.position ?? 1,
-      })
-      records = saved.records
-      if (saved.updated) mainMenu.updateRecords(records)
-    }
-    prev.lerp(car.body.position, alpha, pos)
-    prevQ.slerp(car.body.quaternion, alpha, quat)
-    view.sync(pos, quat, car.vehicle, car.state)
-    if (activeAiCount > 0) {
-      for (let i = 0; i < activeAiCount; i++) {
-        const ai = aiRacers[i]
-        ai.prev.lerp(ai.car.body.position, alpha, ai.pos)
-        ai.prevQ.slerp(ai.car.body.quaternion, alpha, ai.quat)
-        ai.view.sync(ai.pos, ai.quat, ai.car.vehicle, ai.car.state)
+    if (broadcastIntro.active) {
+      activeInput = GATED_INPUT
+      syncAllViewsToBodies()
+      broadcastIntro.step(dt, car.body.position.x, car.body.position.y, car.body.position.z, START[2])
+    } else {
+      activeInput = phase === RACE_PHASES.RUNNING ? input : GATED_INPUT
+      const alpha = stepper(dt)
+      if (prevPhase !== RACE_PHASES.FINISHED && raceSession.state.phase === RACE_PHASES.FINISHED) {
+        release()
+        engineAudio.playFinishCue()
+        const playerStanding = raceSession.state.standings?.find((r) => r.isPlayer)
+        const saved = recordSessionResult(currentMode.id, {
+          lapCount: currentLaps,
+          totalTime: raceSession.state.totalTime,
+          bestLapTime: raceSession.state.bestLapTime,
+          validLaps: raceSession.state.validLaps,
+          position: playerStanding?.position ?? 1,
+        })
+        records = saved.records
+        if (saved.updated) mainMenu.updateRecords(records)
       }
+      prev.lerp(car.body.position, alpha, pos)
+      prevQ.slerp(car.body.quaternion, alpha, quat)
+      view.sync(pos, quat, car.vehicle, car.state)
+      if (activeAiCount > 0) {
+        for (let i = 0; i < activeAiCount; i++) {
+          const ai = aiRacers[i]
+          ai.prev.lerp(ai.car.body.position, alpha, ai.pos)
+          ai.prevQ.slerp(ai.car.body.quaternion, alpha, ai.quat)
+          ai.view.sync(ai.pos, ai.quat, ai.car.vehicle, ai.car.state)
+        }
+      }
+      chase.update(view.chassis, car.state.kmh, dt)
     }
-    chase.update(view.chassis, car.state.kmh, dt)
   } else if (inMenu) {
     view.sync(car.body.position, car.body.quaternion, car.vehicle, car.state)
     updateLobbyCamera(dt)
@@ -698,14 +809,15 @@ startLoop(renderer, (dt) => {
     syncSunShadowTarget(car.body.position.x, car.body.position.z)
   }
   prevPhase = raceSession.state.phase
-  const cdCue = (!inMenu && raceSession.state.phase !== RACE_PHASES.PAUSED && raceSession.state.phase !== RACE_PHASES.FINISHED)
+  const introActiveNow = broadcastIntro.active
+  const cdCue = (!inMenu && !introActiveNow && raceSession.state.phase !== RACE_PHASES.PAUSED && raceSession.state.phase !== RACE_PHASES.FINISHED)
     ? (raceSession.state.countdownDisplay || '')
     : ''
   if (cdCue !== lastCountdownCue) {
     lastCountdownCue = cdCue
     if (cdCue) engineAudio.playCountdownBeep(cdCue)
   }
-  audioTickOpts.active = !inMenu && raceSession.state.phase === RACE_PHASES.RUNNING
+  audioTickOpts.active = !inMenu && !introActiveNow && raceSession.state.phase === RACE_PHASES.RUNNING
   engineAudio.update(car.state, audioTickOpts)
   if (audioTickOpts.active) {
     const offTrackNow = isOffTrack(car.body.position.x, car.body.position.z)
@@ -717,15 +829,16 @@ startLoop(renderer, (dt) => {
   frameMs += (dt * 1000 - frameMs) * 0.05
   circuitView.updateWind(windElapsed)
   circuitView.updateCrowd(dt)
-  circuitView.updateStartLights(inMenu ? null : raceSession.state)
+  circuitView.updateStartLights(inMenu || introActiveNow ? null : raceSession.state)
   hud.update(car.state, controls.last, raceSession.state, car.cfg.maxRpm)
-  overlays.update(raceSession.state)
+  overlays.update(raceSession.state, introActiveNow)
   settingsPanel.updateActiveDevice(controls.last, gamepad.connected)
   if (inMenu) mainMenu.updateActiveDevice(controls.last, gamepad.connected)
-  const activeRaceView = !inMenu && phase !== RACE_PHASES.PAUSED && phase !== RACE_PHASES.FINISHED
+  const activeRaceView = !inMenu && !introActiveNow && phase !== RACE_PHASES.PAUSED && phase !== RACE_PHASES.FINISHED
   const activeAiList = activeAiCount > 0 ? activeAiRacersByCount.get(activeAiCount) : null
+  timingTower.update(raceSession.state.standings, raceSession.state, activeRaceView && activeAiCount > 0)
   rivalMarkers.update(activeAiList, raceSession.state.standings, camera, innerWidth, innerHeight, activeRaceView && activeAiCount > 0)
-  minimap.update(car.body.position, activeAiList, !inMenu && phase !== RACE_PHASES.FINISHED)
+  minimap.update(car.body.position, activeAiList, !inMenu && !introActiveNow && phase !== RACE_PHASES.FINISHED)
   debugAge += dt
   if (!hud.debug.hidden && debugAge > 0.1) {
     debugAge = 0

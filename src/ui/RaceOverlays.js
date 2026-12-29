@@ -1,3 +1,6 @@
+import { computeStartLightsState } from '../tracks/trackAtmosphereData.js'
+import { getContrastTextColor } from './TimingTower.js'
+
 export function formatRaceTime(seconds) {
   if (seconds == null || !Number.isFinite(seconds) || seconds < 0) return '--:--.---'
   const totalMs = Math.round(seconds * 1000)
@@ -7,11 +10,35 @@ export function formatRaceTime(seconds) {
   return `${mins}:${String(secs).padStart(2, '0')}.${String(ms).padStart(3, '0')}`
 }
 
-export function createRaceOverlays(root, { onPauseToggle, onResume, onRestart, onOpenControls, onMainMenu }) {
+export function createRaceOverlays(root, { onPauseToggle, onResume, onRestart, onOpenControls, onMainMenu, onSkipIntro }) {
   root.innerHTML = `
     <div id="hit-flash" aria-hidden="true"></div>
     <button id="pause-btn" type="button" aria-label="Pause race">Pause</button>
+    <div id="intro-overlay" hidden role="region" aria-label="Pre-race broadcast intro">
+      <div class="intro-lower-third">
+        <div class="intro-kicker-row">
+          <span id="intro-mode" class="race-kicker">GRAND PRIX</span>
+          <span class="intro-live-pill">LIVE</span>
+        </div>
+        <div id="intro-circuit" class="intro-circuit">CIRCUIT 01</div>
+        <div id="intro-meta" class="intro-meta">3 LAPS · 3 AI · MEDIUM</div>
+        <div id="intro-grid-badge" class="intro-grid-badge">
+          <span id="intro-pos">P1</span>
+          <span class="intro-sep">·</span>
+          <span id="intro-num" class="intro-num-pill">#1</span>
+          <span id="intro-code">APX</span>
+        </div>
+      </div>
+      <div class="intro-skip-hint">SKIP · TAP / SPACE / ENTER</div>
+    </div>
     <div id="countdown-overlay" hidden aria-live="assertive">
+      <div id="countdown-gantry" class="countdown-gantry" aria-hidden="true">
+        <div class="gantry-pod"><i class="gantry-lamp"></i><i class="gantry-lamp"></i></div>
+        <div class="gantry-pod"><i class="gantry-lamp"></i><i class="gantry-lamp"></i></div>
+        <div class="gantry-pod"><i class="gantry-lamp"></i><i class="gantry-lamp"></i></div>
+        <div class="gantry-pod"><i class="gantry-lamp"></i><i class="gantry-lamp"></i></div>
+        <div class="gantry-pod"><i class="gantry-lamp"></i><i class="gantry-lamp"></i></div>
+      </div>
       <div id="countdown-card" class="countdown-card">
         <span id="countdown-kicker" class="countdown-kicker">LIGHTS OUT</span>
         <span id="countdown-text"></span>
@@ -77,7 +104,16 @@ export function createRaceOverlays(root, { onPauseToggle, onResume, onRestart, o
   const pauseBtn = root.querySelector('#pause-btn')
   const pauseKicker = root.querySelector('#pause-kicker')
   const resultsTitle = root.querySelector('#results-title')
+  const introEl = root.querySelector('#intro-overlay')
+  const introModeEl = root.querySelector('#intro-mode')
+  const introCircuitEl = root.querySelector('#intro-circuit')
+  const introMetaEl = root.querySelector('#intro-meta')
+  const introPosEl = root.querySelector('#intro-pos')
+  const introNumEl = root.querySelector('#intro-num')
+  const introCodeEl = root.querySelector('#intro-code')
   const countdownEl = root.querySelector('#countdown-overlay')
+  const gantryEl = root.querySelector('#countdown-gantry')
+  const gantryPods = [...root.querySelectorAll('#countdown-gantry .gantry-pod')]
   const countdownCard = root.querySelector('#countdown-card')
   const countdownKicker = root.querySelector('#countdown-kicker')
   const countdownHold = root.querySelector('#countdown-hold')
@@ -94,6 +130,11 @@ export function createRaceOverlays(root, { onPauseToggle, onResume, onRestart, o
   pauseBtn.addEventListener('click', (e) => {
     e.stopPropagation()
     onPauseToggle?.()
+  }, { signal })
+
+  introEl.addEventListener('pointerdown', (e) => {
+    e.stopPropagation()
+    onSkipIntro?.()
   }, { signal })
 
   root.querySelector('#pause-resume').addEventListener('click', (e) => {
@@ -129,11 +170,73 @@ export function createRaceOverlays(root, { onPauseToggle, onResume, onRestart, o
   let lastPhase = ''
   let lastCountdown = ''
   let lastModeLabel = ''
+  let lastLitCount = -1
+  let lastGoActive = false
   let renderedResultsCount = -1
   let menuOpen = false
   let flashTimer = null
+  let introHideTimer = null
+  let introRaf = null
+  const lightStateScratch = { litCount: 0, goActive: false, phase: 'idle' }
+
+  function clearIntroTimers() {
+    if (introHideTimer) { clearTimeout(introHideTimer); introHideTimer = null }
+    if (introRaf !== null) { cancelAnimationFrame(introRaf); introRaf = null }
+  }
+
+  function showIntro(info = {}) {
+    if (menuOpen) return
+    clearIntroTimers()
+    introModeEl.textContent = info.modeLabel || 'GRAND PRIX'
+    introCircuitEl.textContent = info.circuitName || 'CIRCUIT 01'
+    introMetaEl.textContent = info.meta || ''
+    introPosEl.textContent = info.position || 'P1'
+    introNumEl.textContent = `#${info.number ?? 1}`
+    const pillColor = info.color || '#E1062C'
+    introNumEl.style.backgroundColor = pillColor
+    introNumEl.style.color = getContrastTextColor(pillColor)
+    introCodeEl.textContent = info.code || 'APX'
+    introEl.classList.remove('is-exiting', 'is-visible')
+    introEl.hidden = false
+    countdownEl.hidden = true
+    lastCountdown = ''
+    introRaf = requestAnimationFrame(() => {
+      introRaf = null
+      if (!introEl.hidden) introEl.classList.add('is-visible')
+    })
+  }
+
+  function hideIntro(immediate = false) {
+    clearIntroTimers()
+    if (immediate) {
+      introEl.classList.remove('is-visible', 'is-exiting')
+      introEl.hidden = true
+      return
+    }
+    if (introEl.hidden) return
+    introEl.classList.remove('is-visible')
+    introEl.classList.add('is-exiting')
+    introHideTimer = setTimeout(() => {
+      introHideTimer = null
+      introEl.classList.remove('is-exiting')
+      introEl.hidden = true
+    }, 280)
+  }
+
+  function syncGantry(raceState) {
+    const st = computeStartLightsState(raceState, 3, lightStateScratch)
+    if (st.litCount === lastLitCount && st.goActive === lastGoActive) return
+    lastLitCount = st.litCount
+    lastGoActive = st.goActive
+    gantryEl.classList.toggle('is-go', st.goActive)
+    for (let i = 0; i < gantryPods.length; i++) {
+      gantryPods[i].classList.toggle('is-lit', i < st.litCount)
+    }
+  }
 
   return {
+    showIntro,
+    hideIntro,
     triggerHitFlash(intensity = 0.5) {
       if (!hitFlashEl) return
       const alpha = Math.max(0.08, Math.min(0.32, intensity * 0.32))
@@ -147,6 +250,7 @@ export function createRaceOverlays(root, { onPauseToggle, onResume, onRestart, o
     setMenuOpen(open) {
       menuOpen = Boolean(open)
       if (menuOpen) {
+        hideIntro(true)
         pauseEl.hidden = true
         resultsEl.hidden = true
         pauseBtn.hidden = true
@@ -154,12 +258,14 @@ export function createRaceOverlays(root, { onPauseToggle, onResume, onRestart, o
         if (hitFlashEl) hitFlashEl.style.opacity = '0'
         lastPhase = ''
         lastCountdown = ''
+        lastLitCount = -1
+        lastGoActive = false
       }
     },
-    update(raceState) {
+    update(raceState, introActive = false) {
       if (menuOpen) return
       const phase = raceState.phase
-      const cd = raceState.countdownDisplay || ''
+      const cd = introActive ? '' : (raceState.countdownDisplay || '')
       const modeLabel = raceState.modeLabel || 'TIME TRIAL'
 
       if (lastModeLabel !== modeLabel) {
@@ -168,11 +274,13 @@ export function createRaceOverlays(root, { onPauseToggle, onResume, onRestart, o
         resultsTitle.textContent = `${modeLabel} RESULTS`
       }
 
+      syncGantry(introActive ? null : raceState)
+
       if (lastCountdown !== cd) {
         lastCountdown = cd
         const isGo = cd === 'GO'
-        countdownText.textContent = cd
-        countdownKicker.textContent = isGo ? 'LAUNCH' : 'LIGHTS OUT'
+        countdownText.textContent = isGo ? 'GO!' : cd
+        countdownKicker.textContent = 'LIGHTS OUT'
         countdownHold.hidden = isGo || !cd
         countdownCard.classList.toggle('go', isGo)
         countdownText.classList.toggle('go', isGo)
@@ -236,6 +344,7 @@ export function createRaceOverlays(root, { onPauseToggle, onResume, onRestart, o
     },
     destroy() {
       if (flashTimer) { clearTimeout(flashTimer); flashTimer = null }
+      clearIntroTimers()
       abort.abort()
       root.innerHTML = ''
     },
