@@ -10,23 +10,31 @@ import {
   BufferGeometry,
   Float32BufferAttribute,
   MeshLambertMaterial,
+  MeshStandardMaterial,
   MeshBasicMaterial,
   InstancedMesh,
   Object3D,
   Color,
 } from 'three'
+import { getQualityPreset } from '../effects/qualityTiers.js'
 
-function buildRibbon(points, innerOffset, outerOffset, y, colorFn = null) {
+function buildRibbon(points, innerOffset, outerOffset, y, colorFn = null, uvScaleV = 0.08) {
   const n = points.length
   const positions = []
   const normals = []
+  const uvs = []
   const colors = colorFn ? [] : null
   const indices = []
 
   const tmpColor = colorFn ? new Color() : null
+  let dist = 0
 
   for (let i = 0; i <= n; i++) {
     const p = points[i % n]
+    if (i > 0) {
+      const prev = points[(i - 1) % n]
+      dist += Math.hypot(p.x - prev.x, p.z - prev.z)
+    }
     const ax = p.x + p.nx * innerOffset
     const az = p.z + p.nz * innerOffset
     const bx = p.x + p.nx * outerOffset
@@ -34,6 +42,7 @@ function buildRibbon(points, innerOffset, outerOffset, y, colorFn = null) {
 
     positions.push(ax, y, az, bx, y, bz)
     normals.push(0, 1, 0, 0, 1, 0)
+    uvs.push(0, dist * uvScaleV, 1, dist * uvScaleV)
 
     if (colorFn) {
       colorFn(i % n, tmpColor)
@@ -49,6 +58,7 @@ function buildRibbon(points, innerOffset, outerOffset, y, colorFn = null) {
   const geo = new BufferGeometry()
   geo.setAttribute('position', new Float32BufferAttribute(positions, 3))
   geo.setAttribute('normal', new Float32BufferAttribute(normals, 3))
+  geo.setAttribute('uv', new Float32BufferAttribute(uvs, 2))
   if (colors) {
     geo.setAttribute('color', new Float32BufferAttribute(colors, 3))
   }
@@ -56,7 +66,26 @@ function buildRibbon(points, innerOffset, outerOffset, y, colorFn = null) {
   return geo
 }
 
-export function createCircuitView(circuit) {
+function applySurfaceMaps(material, maps, fallbackColor, { roughness = 0.85, useColorMap = true } = {}) {
+  if (maps) {
+    material.color.setHex(useColorMap ? 0xffffff : fallbackColor)
+    material.map = useColorMap ? maps.map : null
+    material.bumpMap = maps.bumpMap
+    material.bumpScale = maps.bumpScale
+    material.roughnessMap = maps.roughnessMap
+    material.roughness = 1.0
+  } else {
+    material.color.setHex(fallbackColor)
+    material.map = null
+    material.bumpMap = null
+    material.bumpScale = 0
+    material.roughnessMap = null
+    material.roughness = roughness
+  }
+  material.needsUpdate = true
+}
+
+export function createCircuitView(circuit, options = {}) {
   const group = new Group()
   const geometries = []
   const materials = []
@@ -65,40 +94,52 @@ export function createCircuitView(circuit) {
   const trackMat = (m) => { materials.push(m); return m }
 
   const { points, bounds, halfWidth, kerbOffset, barrierOffset, segments, checkpoints, start } = circuit
+  const initialPreset = getQualityPreset(options.qualityTier ?? 'medium')
+  const initialTextures = options.textureSet ?? null
 
   // 1. Grass terrain plane
   const grassGeo = trackGeo(new PlaneGeometry(bounds.halfX * 2 + 260, bounds.halfZ * 2 + 260))
-  const grassMat = trackMat(new MeshLambertMaterial({ color: 0x3a5f3c }))
+  const grassMat = trackMat(new MeshStandardMaterial({ color: 0x3a5f3c, metalness: 0.0, roughness: 0.92 }))
   const grass = new Mesh(grassGeo, grassMat)
   grass.rotation.x = -Math.PI / 2
   grass.position.set(bounds.centerX, -0.02, bounds.centerZ)
   group.add(grass)
 
   // 2. Gravel runoff (left + right combined ribbon)
-  const runoffMat = trackMat(new MeshLambertMaterial({ color: 0xb8a98a }))
+  const runoffMat = trackMat(new MeshStandardMaterial({ color: 0xb8a98a, metalness: 0.0, roughness: 0.95 }))
   for (const side of [-1, 1]) {
     const inner = side * (kerbOffset - 0.1)
     const outer = side * (barrierOffset + 0.5)
-    const geo = trackGeo(buildRibbon(points, side > 0 ? inner : outer, side > 0 ? outer : inner, 0.005))
+    const geo = trackGeo(buildRibbon(points, side > 0 ? inner : outer, side > 0 ? outer : inner, 0.005, null, 0.14))
     group.add(new Mesh(geo, runoffMat))
   }
 
   // 3. Asphalt track surface
-  const asphaltGeo = trackGeo(buildRibbon(points, -halfWidth, halfWidth, 0.015))
-  const asphaltMat = trackMat(new MeshLambertMaterial({ color: 0x2b3038 }))
+  const asphaltGeo = trackGeo(buildRibbon(points, -halfWidth, halfWidth, 0.015, null, 0.09))
+  const asphaltMat = trackMat(new MeshStandardMaterial({ color: 0x2b3038, metalness: 0.04, roughness: 0.84 }))
   group.add(new Mesh(asphaltGeo, asphaltMat))
 
   // 4. Alternating red/white kerbs (single material via vertexColors)
-  const kerbMat = trackMat(new MeshLambertMaterial({ vertexColors: true }))
+  const kerbMat = trackMat(new MeshStandardMaterial({ vertexColors: true, metalness: 0.02, roughness: 0.68 }))
   const kerbColorFn = (i, out) => {
     out.setHex(i % 2 === 0 ? 0xe1062c : 0xf1f5f9)
   }
   for (const side of [-1, 1]) {
     const inner = side * halfWidth
     const outer = side * kerbOffset
-    const geo = trackGeo(buildRibbon(points, side > 0 ? inner : outer, side > 0 ? outer : inner, 0.025, kerbColorFn))
+    const geo = trackGeo(buildRibbon(points, side > 0 ? inner : outer, side > 0 ? outer : inner, 0.025, kerbColorFn, 0.16))
     group.add(new Mesh(geo, kerbMat))
   }
+
+  const applyQuality = (tier, textureSet = initialTextures) => {
+    const preset = getQualityPreset(tier)
+    const useMaps = Boolean(preset.proceduralTextures && textureSet && textureSet.active)
+    applySurfaceMaps(grassMat, useMaps ? textureSet.get('grass') : null, 0x3a5f3c, { roughness: 0.92 })
+    applySurfaceMaps(runoffMat, useMaps ? textureSet.get('gravel') : null, 0xb8a98a, { roughness: 0.95 })
+    applySurfaceMaps(asphaltMat, useMaps ? textureSet.get('asphalt') : null, 0x2b3038, { roughness: 0.84 })
+    applySurfaceMaps(kerbMat, useMaps ? textureSet.get('kerb') : null, 0xffffff, { roughness: 0.68, useColorMap: false })
+  }
+  applyQuality(initialPreset.id, initialTextures)
 
   // 5. Start/Finish checkered line
   const sfGroup = new Group()
@@ -233,6 +274,7 @@ export function createCircuitView(circuit) {
 
   return {
     group,
+    applyQuality,
     dispose() {
       for (let i = 0; i < geometries.length; i++) geometries[i].dispose()
       for (let i = 0; i < materials.length; i++) materials[i].dispose()

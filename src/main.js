@@ -4,10 +4,13 @@ import { startLoop } from './core/Loop.js'
 import { createRuntimeStatus, RUNTIME_STATES } from './core/runtimeStatus.js'
 import { createRenderer } from './rendering/createRenderer.js'
 import { createChaseCamera } from './rendering/ChaseCamera.js'
+import { createProceduralTextureSet } from './rendering/proceduralTextures.js'
+import { createSkyDome, createProceduralEnvMap } from './rendering/skyEnvironment.js'
 import { createWorld, FIXED_STEP } from './physics/createWorld.js'
 import { createStepper } from './physics/createStepper.js'
 import { createComposer } from './effects/createComposer.js'
-import { getQualityPreset } from './effects/qualityTiers.js'
+import { getQualityPreset, QUALITY_PRESETS } from './effects/qualityTiers.js'
+import { createTrackParticles } from './effects/trackParticles.js'
 import { createEngineAudio } from './audio/engineAudio.js'
 import { createInput, createKeyboardSource, createTouchSource } from './controls/createInput.js'
 import { createGamepadSource } from './controls/createGamepad.js'
@@ -92,11 +95,22 @@ const renderer = createRenderer({
   },
 })
 renderer.info.autoReset = false
+const initialPreset = getQualityPreset(controlSettings.qualityTier)
 const scene = new Scene()
-scene.background = new Color(0x8fb8d8)
-scene.fog = new Fog(0x8fb8d8, 150, 700)
-const camera = new PerspectiveCamera(60, innerWidth / innerHeight, 0.2, 900)
-const sun = new DirectionalLight(0xffffff, 1.6)
+scene.background = new Color(initialPreset.fogColor)
+scene.fog = new Fog(initialPreset.fogColor, initialPreset.fogNear, initialPreset.fogFar)
+const skyDome = createSkyDome({ radius: 820, sunDirection: [30, 60, -20] })
+scene.add(skyDome.mesh)
+let envMap = null
+const ensureEnvMap = () => {
+  if (!envMap) envMap = createProceduralEnvMap(renderer)
+  return envMap.texture
+}
+scene.environment = initialPreset.envMap ? ensureEnvMap() : null
+const maxAnisotropy = renderer.capabilities?.getMaxAnisotropy?.() ?? 1
+const textureSet = createProceduralTextureSet({ qualityTier: controlSettings.qualityTier, maxAnisotropy })
+const camera = new PerspectiveCamera(60, innerWidth / innerHeight, 0.2, 950)
+const sun = new DirectionalLight(0xffffff, 1.65)
 sun.position.set(30, 60, -20)
 sun.shadow.camera.near = 5
 sun.shadow.camera.far = 220
@@ -104,13 +118,14 @@ sun.shadow.camera.left = -80
 sun.shadow.camera.right = 80
 sun.shadow.camera.top = 80
 sun.shadow.camera.bottom = -80
-scene.add(new HemisphereLight(0xffffff, 0x445566, 1.6), sun)
+scene.add(new HemisphereLight(0xdceeff, 0x445544, 1.35), sun)
 
 const world = createWorld()
 const circuit = createCircuitData()
 const circuitPhysics = createCircuitPhysics(world, circuit)
-const circuitView = createCircuitView(circuit)
+const circuitView = createCircuitView(circuit, { textureSet, qualityTier: controlSettings.qualityTier })
 scene.add(circuitView.group)
+const trackParticles = createTrackParticles(scene, { maxParticles: QUALITY_PRESETS.high.maxParticles })
 let records = loadRecords()
 let currentMode = getGameMode(DEFAULT_MODE_ID)
 let currentLaps = DEFAULT_LAP_COUNT
@@ -129,14 +144,14 @@ const car = createFormulaCar(world)
 const START = [gridSlots[0].x, gridSlots[0].z, gridSlots[0].yaw]
 car.reset(...START)
 raceSession.seed(car.body.position.x, car.body.position.z)
-const view = createCarView(scene, car.cfg, gridSlots[0].livery)
+const view = createCarView(scene, car.cfg, gridSlots[0].livery, { qualityTier: controlSettings.qualityTier })
 
 const aiRacers = []
 for (let i = 1; i < gridSlots.length; i++) {
   const slot = gridSlots[i]
   const aiCar = createFormulaCar(world)
   aiCar.reset(slot.x, slot.z, slot.yaw)
-  const aiView = createCarView(scene, aiCar.cfg, slot.livery)
+  const aiView = createCarView(scene, aiCar.cfg, slot.livery, { qualityTier: controlSettings.qualityTier })
   const aiDriver = createAiDriver(circuit, slot.aiConfig)
   const aiTracker = createLapTracker(circuit.checkpoints)
   aiTracker.seed(aiCar.body.position.x, aiCar.body.position.z)
@@ -204,6 +219,16 @@ const applyQualitySettings = (tier) => {
   const preset = getQualityPreset(tier)
   renderer.applyQuality(preset.id)
   composer.setQuality(preset.id)
+  scene.background.setHex(preset.fogColor)
+  scene.fog.color.setHex(preset.fogColor)
+  scene.fog.near = preset.fogNear
+  scene.fog.far = preset.fogFar
+  scene.environment = preset.envMap ? ensureEnvMap() : null
+  textureSet.setQuality(preset.id, maxAnisotropy)
+  circuitView.applyQuality(preset.id, textureSet)
+  view.applyQuality(preset.id)
+  for (let i = 0; i < aiRacers.length; i++) aiRacers[i].view.applyQuality(preset.id)
+  trackParticles.setEnabled(preset.particles, preset.maxParticles)
   sun.castShadow = preset.shadows
   if (preset.shadows && sun.shadow.mapSize.x !== preset.shadowMapSize) {
     sun.shadow.mapSize.set(preset.shadowMapSize, preset.shadowMapSize)
@@ -285,6 +310,7 @@ const doRestart = () => {
   release()
   lastCountdownCue = ''
   engineAudio.resetDebounce()
+  trackParticles.clear()
   resetCarToStart()
   resetAiGrid()
   standings.reset()
@@ -297,6 +323,7 @@ const doPauseToggle = () => {
 }
 const openMainMenu = () => {
   release()
+  trackParticles.clear()
   inMenu = true
   overlays.setMenuOpen(true)
   mainMenu.show(records)
@@ -370,6 +397,13 @@ addEventListener('beforeunload', () => {
   renderer.disposeContextListeners?.()
   engineAudio.dispose()
   composer.dispose()
+  trackParticles.dispose()
+  textureSet.dispose()
+  envMap?.dispose()
+  skyDome.dispose()
+  circuitView.dispose()
+  view.dispose()
+  for (let i = 0; i < aiRacers.length; i++) aiRacers[i].view.dispose()
 })
 addEventListener('keydown', (e) => {
   if (e.repeat || e.ctrlKey || e.metaKey) return
@@ -517,6 +551,9 @@ startLoop(renderer, (dt) => {
   }
   audioTickOpts.active = !inMenu && raceSession.state.phase === RACE_PHASES.RUNNING
   engineAudio.update(car.state, audioTickOpts)
+  if (audioTickOpts.active) {
+    trackParticles.emitCarEffects(car, isOffTrack(car.body.position.x, car.body.position.z), dt)
+  }
 
   frameMs += (dt * 1000 - frameMs) * 0.05
   hud.update(car.state, controls.last, raceSession.state, car.cfg.maxRpm)

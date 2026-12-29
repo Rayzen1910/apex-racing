@@ -1,0 +1,123 @@
+// Lightweight procedural sky gradient dome + static PMREMGenerator environment map.
+// Zero external HDRI downloads and zero per-frame dynamic cubemap cost.
+import {
+  SphereGeometry,
+  ShaderMaterial,
+  Mesh,
+  BackSide,
+  Color,
+  Vector3,
+  Scene,
+  MeshBasicMaterial,
+  PlaneGeometry,
+  PMREMGenerator,
+} from 'three'
+
+export const SKY_PALETTE = Object.freeze({
+  zenith: 0x2d68a6,
+  mid: 0x6ea4d2,
+  horizon: 0xc2d8ea,
+  ground: 0x3b4d3f,
+  sun: 0xfff5dc,
+})
+
+const SKY_VERT = /* glsl */ `
+  varying vec3 vWorldDir;
+  void main() {
+    vec4 wp = modelMatrix * vec4(position, 1.0);
+    vWorldDir = normalize(position);
+    gl_Position = projectionMatrix * viewMatrix * wp;
+  }
+`
+
+const SKY_FRAG = /* glsl */ `
+  uniform vec3 uZenith;
+  uniform vec3 uMid;
+  uniform vec3 uHorizon;
+  uniform vec3 uGround;
+  uniform vec3 uSunColor;
+  uniform vec3 uSunDir;
+  varying vec3 vWorldDir;
+  void main() {
+    vec3 dir = normalize(vWorldDir);
+    float h = clamp(dir.y, -1.0, 1.0);
+    vec3 col;
+    if (h >= 0.0) {
+      vec3 lowBlend = mix(uHorizon, uMid, smoothstep(0.0, 0.28, h));
+      col = mix(lowBlend, uZenith, smoothstep(0.24, 0.85, h));
+    } else {
+      col = mix(uHorizon, uGround, smoothstep(0.0, -0.35, h));
+    }
+    float sunDot = max(dot(dir, normalize(uSunDir)), 0.0);
+    col += uSunColor * (pow(sunDot, 220.0) * 0.9 + pow(sunDot, 18.0) * 0.14);
+    gl_FragColor = vec4(col, 1.0);
+  }
+`
+
+export function createSkyDome({ radius = 820, sunDirection = [30, 60, -20], palette = SKY_PALETTE } = {}) {
+  const geometry = new SphereGeometry(radius, 24, 14)
+  const sunDir = new Vector3(sunDirection[0], sunDirection[1], sunDirection[2]).normalize()
+  const material = new ShaderMaterial({
+    side: BackSide,
+    depthWrite: false,
+    fog: false,
+    uniforms: {
+      uZenith: { value: new Color(palette.zenith) },
+      uMid: { value: new Color(palette.mid) },
+      uHorizon: { value: new Color(palette.horizon) },
+      uGround: { value: new Color(palette.ground) },
+      uSunColor: { value: new Color(palette.sun) },
+      uSunDir: { value: sunDir },
+    },
+    vertexShader: SKY_VERT,
+    fragmentShader: SKY_FRAG,
+  })
+  const mesh = new Mesh(geometry, material)
+  mesh.frustumCulled = false
+  mesh.renderOrder = -10
+
+  return {
+    mesh,
+    dispose() {
+      geometry.dispose()
+      material.dispose()
+    },
+  }
+}
+
+export function createProceduralEnvMap(renderer, { palette = SKY_PALETTE } = {}) {
+  const envScene = new Scene()
+  const dome = createSkyDome({ radius: 20, palette })
+  envScene.add(dome.mesh)
+
+  // Soft overhead sky-card highlights so car clearcoat picks up crisp motorsport reflections
+  const panelGeo = new PlaneGeometry(12, 6)
+  const sunPanelMat = new MeshBasicMaterial({ color: 0xfff8e7 })
+  const sunPanel = new Mesh(panelGeo, sunPanelMat)
+  sunPanel.position.set(6, 12, -5)
+  sunPanel.lookAt(0, 0, 0)
+  envScene.add(sunPanel)
+
+  const fillPanelMat = new MeshBasicMaterial({ color: 0xdbeeff })
+  const fillPanel = new Mesh(panelGeo, fillPanelMat)
+  fillPanel.position.set(-8, 7, 8)
+  fillPanel.lookAt(0, 0, 0)
+  envScene.add(fillPanel)
+
+  const pmrem = new PMREMGenerator(renderer)
+  const renderTarget = pmrem.fromScene(envScene, 0.035)
+
+  // Immediate cleanup of temporary bake resources
+  dome.dispose()
+  panelGeo.dispose()
+  sunPanelMat.dispose()
+  fillPanelMat.dispose()
+  pmrem.dispose()
+
+  return {
+    texture: renderTarget.texture,
+    dispose() {
+      renderTarget.dispose()
+    },
+  }
+}
