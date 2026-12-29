@@ -12,12 +12,18 @@ import {
   MeshLambertMaterial,
   MeshStandardMaterial,
   MeshBasicMaterial,
+  ShaderMaterial,
+  Sprite,
+  SpriteMaterial,
+  Points,
   InstancedMesh,
   Object3D,
   Color,
   CanvasTexture,
   SRGBColorSpace,
   DoubleSide,
+  AdditiveBlending,
+  NormalBlending,
   RepeatWrapping,
   ClampToEdgeWrapping,
   LinearMipmapLinearFilter,
@@ -30,8 +36,13 @@ import {
   TEAM_FAN_CLUSTERS,
   SPECTATOR_SKIN_TONES,
   CROWD_STRIP_CONFIG,
+  RAILING_BANNERS,
+  SEAT_BACK_OFFSET,
   getAtmosphereDensity,
   getCrowdStripConfig,
+  getCrowdEffectsConfig,
+  computeCrowdRowUvOffset,
+  selectFlareSmokeSections,
   computeStartLightsState,
   computeMarshalFlagState,
   formatLedScreenState,
@@ -185,6 +196,54 @@ function createGantryBannerTexture() {
     ctx.textBaseline = 'middle'
     ctx.fillText('APEX GRAND PRIX  •  START / FINISH', w * 0.5, h * 0.52)
   })
+}
+
+function createRailingBannerTexture(info) {
+  return makeSignTexture(256, 48, (ctx, w, h) => {
+    ctx.fillStyle = info.bg
+    ctx.fillRect(0, 0, w, h)
+    ctx.fillStyle = info.accent
+    ctx.fillRect(0, 0, w, 6)
+    ctx.fillRect(0, h - 6, w, 6)
+    // Diagonal motorsport stripes on left & right edges
+    ctx.beginPath()
+    ctx.moveTo(0, 0)
+    ctx.lineTo(30, 0)
+    ctx.lineTo(14, h)
+    ctx.lineTo(0, h)
+    ctx.closePath()
+    ctx.fill()
+    ctx.beginPath()
+    ctx.moveTo(w - 14, 0)
+    ctx.lineTo(w, 0)
+    ctx.lineTo(w, h)
+    ctx.lineTo(w - 30, h)
+    ctx.closePath()
+    ctx.fill()
+    ctx.fillStyle = info.fg
+    ctx.font = 'bold 22px system-ui, -apple-system, sans-serif'
+    ctx.textAlign = 'center'
+    ctx.textBaseline = 'middle'
+    ctx.fillText(`${info.team}  •  ${info.slogan}`, w * 0.5, h * 0.53)
+  })
+}
+
+function createSmokePuffTexture() {
+  const canvas = document.createElement('canvas')
+  canvas.width = 128
+  canvas.height = 128
+  const ctx = canvas.getContext('2d')
+  const grad = ctx.createRadialGradient(64, 64, 6, 64, 64, 62)
+  grad.addColorStop(0.0, 'rgba(255,255,255,0.68)')
+  grad.addColorStop(0.35, 'rgba(255,255,255,0.34)')
+  grad.addColorStop(0.7, 'rgba(255,255,255,0.09)')
+  grad.addColorStop(1.0, 'rgba(255,255,255,0.0)')
+  ctx.fillStyle = grad
+  ctx.fillRect(0, 0, 128, 128)
+  const tex = new CanvasTexture(canvas)
+  tex.colorSpace = SRGBColorSpace
+  tex.needsUpdate = true
+  return tex
 }
 
 function createLedScreenCanvas() {
@@ -633,6 +692,10 @@ export function createTrackAtmosphere(circuit, options = {}) {
   const extraDepthQuads = Array.from({ length: TEAM_FAN_CLUSTERS.length }, () => [])
   const seatBackTransforms = []
   const trussTransforms = []
+  const railingBannerTransforms = []
+  const wavingFlagTransforms = []
+  const flashPositions = []
+  const flashSeeds = []
 
   // Shared unit BoxGeometry scaled per grandstand element to minimize GPU buffers
   const unitBoxGeo = trackGeo(new BoxGeometry(1, 1, 1))
@@ -702,22 +765,22 @@ export function createTrackAtmosphere(circuit, options = {}) {
           const hStagger = deterministicHash(rowSeed + 29)
           const hTilt = deterministicHash(rowSeed + 43)
 
-          // Colored plastic stadium seat-back row behind every seating bay
-          const seatZ = z - 0.42
+          // Colored plastic stadium seat-back row nudged behind/lower than crowd strip planes
+          const seatZ = z + SEAT_BACK_OFFSET.zDelta
           seatBackTransforms.push({
             x: gs.x + midX * cosY + seatZ * sinY,
-            y: y + 0.23,
+            y: y + SEAT_BACK_OFFSET.yOffset,
             z: gs.z - midX * sinY + seatZ * cosY,
             yaw: gs.yaw,
-            width: segW - 0.1,
+            width: segW - 0.14,
             color: clusterColor,
           })
 
-          // Primary alpha-cutout crowd billboard strip facing track
+          // Primary alpha-cutout crowd billboard strip facing track with decorrelated row UV offset
           const stripZ = z + 0.08 + (hStagger - 0.5) * 0.18
           const wx = gs.x + midX * cosY + stripZ * sinY
           const wz = gs.z - midX * sinY + stripZ * cosY
-          const u0 = hOffset
+          const u0 = computeCrowdRowUvOffset(gsIdx, blockIdxBase, t, b, hOffset)
           const u1 = u0 + segW / tileWorldWidth
           const quad = {
             x: wx,
@@ -732,6 +795,37 @@ export function createTrackAtmosphere(circuit, options = {}) {
           }
           clusterQuads[clusterIdx].push(quad)
           lowQuads.push(quad)
+
+          // Seed pooled waving hand flags sticking up above crowd rows
+          const flagCountInBay = Math.max(1, Math.floor(segW / 4.2))
+          for (let f = 0; f < flagCountInBay; f++) {
+            const fSeed = deterministicHash(rowSeed * 3.1 + f * 19.7)
+            if (fSeed < 0.42) continue
+            const fx = bay.x0 + ((f + 0.25 + fSeed * 0.5) / flagCountInBay) * segW
+            const fz = stripZ - 0.06
+            wavingFlagTransforms.push({
+              x: gs.x + fx * cosY + fz * sinY,
+              y: y + stripHeight * 0.92,
+              z: gs.z - fx * sinY + fz * cosY,
+              yaw: gs.yaw + (fSeed - 0.5) * 0.45,
+              scale: 0.78 + fSeed * 0.42,
+              color: clusterColor,
+            })
+          }
+
+          // Seed pooled phone-camera flash sparkles inside the crowd (tiny additive points)
+          const flashCountInBay = Math.max(1, Math.floor(segW / 3.8))
+          for (let fl = 0; fl < flashCountInBay; fl++) {
+            const flSeed = deterministicHash(rowSeed * 5.3 + fl * 41.2)
+            const flx = bay.x0 + ((fl + 0.15 + flSeed * 0.7) / flashCountInBay) * segW
+            const flz = stripZ + 0.22
+            flashPositions.push(
+              gs.x + flx * cosY + flz * sinY,
+              y + 0.62 + flSeed * 0.62,
+              gs.z - flx * sinY + flz * cosY
+            )
+            flashSeeds.push(flSeed)
+          }
 
           // Extra staggered rear depth/cheering strip on main pit grandstands (high/ultra)
           if (gs.isMain) {
@@ -800,11 +894,27 @@ export function createTrackAtmosphere(circuit, options = {}) {
     fascia.position.set(0, totalHeight + 2.85, lowerDepth * 0.5 + 2.75)
     standGroup.add(fascia)
 
-    // Front safety railing bar
+    // Front safety railing bar + hanging banner slots along main & corner grandstands
     const rail = new Mesh(unitBoxGeo, lightSteelMat)
     rail.scale.set(gs.width, 0.2, 0.2)
     rail.position.set(0, baseElevation + 0.9, lowerDepth * 0.5)
     standGroup.add(rail)
+
+    const bannerSlots = Math.max(1, Math.floor(gs.width / 10.5))
+    const bannerW = Math.min(9.2, (gs.width - 1.2) / bannerSlots - 0.5)
+    for (let bi = 0; bi < bannerSlots; bi++) {
+      const bx = -gs.width * 0.5 + ((bi + 0.5) / bannerSlots) * gs.width
+      const bz = lowerDepth * 0.5 + 0.16
+      railingBannerTransforms.push({
+        x: gs.x + bx * cosY + bz * sinY,
+        y: baseElevation + 0.36,
+        z: gs.z - bx * sinY + bz * cosY,
+        yaw: gs.yaw,
+        width: bannerW,
+        height: 0.96,
+        bannerIdx: (gsIdx + bi) % RAILING_BANNERS.length,
+      })
+    }
 
     // Record steel support trusses for single InstancedMesh
     const pillarCount = Math.max(3, Math.floor(gs.width / 8.5))
@@ -839,13 +949,13 @@ export function createTrackAtmosphere(circuit, options = {}) {
   group.add(trusses)
 
   // Colored plastic stadium seat-back rows (1 InstancedMesh draw call)
-  const seatBackGeo = trackGeo(new BoxGeometry(1, 0.46, 0.14))
+  const seatBackGeo = trackGeo(new BoxGeometry(1, SEAT_BACK_OFFSET.height, SEAT_BACK_OFFSET.depth))
   const seatBackMat = trackMat(new MeshLambertMaterial({ color: 0xffffff }))
   const seatBackMesh = new InstancedMesh(seatBackGeo, seatBackMat, Math.max(1, seatBackTransforms.length))
   for (let i = 0; i < seatBackTransforms.length; i++) {
     const sb = seatBackTransforms[i]
     dummy.position.set(sb.x, sb.y, sb.z)
-    dummy.rotation.set(-0.08, sb.yaw, 0)
+    dummy.rotation.set(SEAT_BACK_OFFSET.tiltX, sb.yaw, 0)
     dummy.scale.set(sb.width, 1, 1)
     dummy.updateMatrix()
     seatBackMesh.setMatrixAt(i, dummy.matrix)
@@ -857,9 +967,18 @@ export function createTrackAtmosphere(circuit, options = {}) {
   if (seatBackMesh.instanceColor) seatBackMesh.instanceColor.needsUpdate = true
   group.add(seatBackMesh)
 
+  // Shared GPU crowd animation uniforms (single uTime uniform drives crowd bounce, sway, flags, and flashes)
+  const crowdUniforms = {
+    uTime: { value: 0 },
+    uBounceAmp: { value: 0 },
+    uSwayAmp: { value: 0 },
+    uWaveFreq: { value: 0.16 },
+    uFlashActive: { value: 0 },
+  }
+
   // Procedural alpha-cutout crowd billboard strips:
-  // - low tier: 1 draw call (512x128 neutral strip)
-  // - medium/high/ultra: 5 cluster draw calls (1024x128) + staggered rear depth/flag layer
+  // - low tier: 1 draw call (512x128 neutral strip, static)
+  // - medium/high/ultra: 5 cluster draw calls (1024x128, GPU bounce/sway) + staggered rear depth layer
   const crowdClusterGroup = new Group()
   const crowdDepthGroup = new Group()
   const crowdLowGroup = new Group()
@@ -868,6 +987,32 @@ export function createTrackAtmosphere(circuit, options = {}) {
   let crowdLowMat = null
   let crowdClusterBuilt = false
   let crowdLowBuilt = false
+
+  const applyCrowdShader = (mat) => {
+    mat.onBeforeCompile = (shader) => {
+      shader.uniforms.uTime = crowdUniforms.uTime
+      shader.uniforms.uBounceAmp = crowdUniforms.uBounceAmp
+      shader.uniforms.uSwayAmp = crowdUniforms.uSwayAmp
+      shader.uniforms.uWaveFreq = crowdUniforms.uWaveFreq
+      shader.vertexShader =
+        'uniform float uTime;\nuniform float uBounceAmp;\nuniform float uSwayAmp;\nuniform float uWaveFreq;\n' +
+        shader.vertexShader
+      shader.vertexShader = shader.vertexShader.replace(
+        '#include <begin_vertex>',
+        `#include <begin_vertex>
+        if (uBounceAmp > 0.0001) {
+          float phase = position.x * uWaveFreq + position.z * 0.07 + uv.x * 2.1;
+          float wave = sin(uTime * 3.2 + phase);
+          float bounce = max(0.0, wave) * uBounceAmp;
+          float sway = sin(uTime * 1.9 + phase * 0.7) * uSwayAmp;
+          float hWeight = clamp(uv.y, 0.0, 1.0);
+          transformed.y += bounce * hWeight;
+          transformed.x += sway * hWeight * hWeight;
+        }`
+      )
+    }
+    mat.customProgramCacheKey = () => 'apex-crowd-strip-anim-v1'
+  }
 
   const ensureHighCrowdStrips = () => {
     if (crowdClusterBuilt) return
@@ -888,6 +1033,7 @@ export function createTrackAtmosphere(circuit, options = {}) {
         side: DoubleSide,
         transparent: false,
       }))
+      applyCrowdShader(mat)
       clusterMats.push(mat)
 
       if (clusterQuads[c].length > 0) {
@@ -930,8 +1076,194 @@ export function createTrackAtmosphere(circuit, options = {}) {
 
   group.add(crowdLowGroup, crowdClusterGroup, crowdDepthGroup)
 
+  // Hanging grandstand railing banners (CanvasTexture, fictional teams, medium+ lazy init)
+  const railingBannerGroup = new Group()
+  let railingBannersBuilt = false
+  const ensureRailingBanners = () => {
+    if (railingBannersBuilt) return
+    railingBannersBuilt = true
+    const railingBannerGeo = trackGeo(new PlaneGeometry(1, 1))
+    const railingBannerTexs = RAILING_BANNERS.map((info) => trackTex(createRailingBannerTexture(info)))
+    const railingBannerMats = railingBannerTexs.map((tex) =>
+      trackMat(new MeshBasicMaterial({ map: tex, side: DoubleSide }))
+    )
+    const bannersByIdx = Array.from({ length: RAILING_BANNERS.length }, () => [])
+    for (let i = 0; i < railingBannerTransforms.length; i++) {
+      bannersByIdx[railingBannerTransforms[i].bannerIdx].push(railingBannerTransforms[i])
+    }
+    for (let bi = 0; bi < bannersByIdx.length; bi++) {
+      const list = bannersByIdx[bi]
+      if (list.length === 0) continue
+      const im = new InstancedMesh(railingBannerGeo, railingBannerMats[bi], list.length)
+      for (let i = 0; i < list.length; i++) {
+        const b = list[i]
+        dummy.position.set(b.x, b.y, b.z)
+        dummy.rotation.set(0, b.yaw, 0)
+        dummy.scale.set(b.width, b.height, 1)
+        dummy.updateMatrix()
+        im.setMatrixAt(i, dummy.matrix)
+      }
+      im.count = list.length
+      im.instanceMatrix.needsUpdate = true
+      railingBannerGroup.add(im)
+    }
+  }
+  group.add(railingBannerGroup)
+
+  // Instanced waving hand flags with lightweight vertex-shader wind ripple (medium+ lazy init, off on low)
+  const wavingFlagGroup = new Group()
+  let wavingFlagsBuilt = false
+  let handFlagPoles = null
+  let handFlagCloths = null
+  const ensureWavingFlags = () => {
+    if (wavingFlagsBuilt) return
+    wavingFlagsBuilt = true
+    const handFlagPoleGeo = trackGeo(new CylinderGeometry(0.02, 0.02, 0.85, 4))
+    const handFlagClothGeo = trackGeo(new PlaneGeometry(0.68, 0.42, 4, 1))
+    handFlagClothGeo.translate(0.34, 0.24, 0)
+    const handFlagClothMat = trackMat(new MeshBasicMaterial({ color: 0xffffff, side: DoubleSide }))
+    handFlagClothMat.onBeforeCompile = (shader) => {
+      shader.uniforms.uTime = crowdUniforms.uTime
+      shader.vertexShader = 'uniform float uTime;\n' + shader.vertexShader
+      shader.vertexShader = shader.vertexShader.replace(
+        '#include <begin_vertex>',
+        `#include <begin_vertex>
+      float fEdge = clamp(position.x / 0.68, 0.0, 1.0);
+      float fPhase = uTime * 5.6;
+      #ifdef USE_INSTANCING
+        fPhase += instanceMatrix[3].x * 0.23 + instanceMatrix[3].z * 0.19;
+      #endif
+      transformed.z += sin(fPhase - fEdge * 3.4) * 0.12 * fEdge;
+      transformed.y += cos(fPhase * 0.8 - fEdge * 2.1) * 0.045 * fEdge;`
+      )
+    }
+    handFlagClothMat.customProgramCacheKey = () => 'apex-crowd-flag-ripple-v1'
+    handFlagPoles = new InstancedMesh(handFlagPoleGeo, darkSteelMat, Math.max(1, wavingFlagTransforms.length))
+    handFlagCloths = new InstancedMesh(handFlagClothGeo, handFlagClothMat, Math.max(1, wavingFlagTransforms.length))
+    for (let i = 0; i < wavingFlagTransforms.length; i++) {
+      const wf = wavingFlagTransforms[i]
+      dummy.position.set(wf.x, wf.y, wf.z)
+      dummy.rotation.set(0, wf.yaw, -0.08)
+      dummy.scale.set(wf.scale, wf.scale, wf.scale)
+      dummy.updateMatrix()
+      handFlagPoles.setMatrixAt(i, dummy.matrix)
+      handFlagCloths.setMatrixAt(i, dummy.matrix)
+      tmpColor.setHex(wf.color)
+      handFlagCloths.setColorAt(i, tmpColor)
+    }
+    handFlagPoles.count = wavingFlagTransforms.length
+    handFlagCloths.count = wavingFlagTransforms.length
+    handFlagPoles.instanceMatrix.needsUpdate = true
+    handFlagCloths.instanceMatrix.needsUpdate = true
+    if (handFlagCloths.instanceColor) handFlagCloths.instanceColor.needsUpdate = true
+    wavingFlagGroup.add(handFlagPoles, handFlagCloths)
+  }
+  group.add(wavingFlagGroup)
+
+  // Pooled phone-camera flash sparkles inside the crowd (1 Points draw call, zero dynamic lights, medium+ lazy init)
+  let flashBuilt = false
+  let flashGeo = null
+  let flashPoints = null
+  const ensureCameraFlashes = () => {
+    if (flashBuilt) return
+    flashBuilt = true
+    flashGeo = trackGeo(new BufferGeometry())
+    flashGeo.setAttribute('position', new Float32BufferAttribute(flashPositions, 3))
+    flashGeo.setAttribute('aSeed', new Float32BufferAttribute(flashSeeds, 1))
+    const flashMat = trackMat(new ShaderMaterial({
+      uniforms: {
+        uTime: crowdUniforms.uTime,
+        uActive: crowdUniforms.uFlashActive,
+      },
+      vertexShader: `
+        attribute float aSeed;
+        uniform float uTime;
+        uniform float uActive;
+        varying float vAlpha;
+        void main() {
+          float rate = 0.28 + aSeed * 0.42;
+          float cycle = fract(uTime * rate + aSeed * 17.3);
+          float pulse = smoothstep(0.0, 0.025, cycle) * (1.0 - smoothstep(0.025, 0.11, cycle));
+          vAlpha = pulse * uActive;
+          vec4 mvPosition = modelViewMatrix * vec4(position, 1.0);
+          gl_Position = projectionMatrix * mvPosition;
+          float size = (vAlpha > 0.02) ? clamp(360.0 / max(8.0, -mvPosition.z), 3.0, 14.0) : 0.0;
+          gl_PointSize = size;
+        }
+      `,
+      fragmentShader: `
+        varying float vAlpha;
+        void main() {
+          if (vAlpha < 0.02) discard;
+          vec2 c = gl_PointCoord - vec2(0.5);
+          float d = length(c);
+          if (d > 0.5) discard;
+          float core = pow(1.0 - d * 2.0, 2.2);
+          gl_FragColor = vec4(1.0, 0.99, 0.94, core * vAlpha);
+        }
+      `,
+      transparent: true,
+      depthWrite: false,
+      blending: AdditiveBlending,
+    }))
+    flashPoints = new Points(flashGeo, flashMat)
+    flashPoints.frustumCulled = false
+    group.add(flashPoints)
+  }
+
+  // Subtle 2D drifting team-colored flare smoke wisps behind 1-2 outer corner stadium sections (high/ultra lazy init)
+  const smokeGroup = new Group()
+  const smokePuffs = []
+  let smokeBuilt = false
+  const ensureFlareSmoke = () => {
+    if (smokeBuilt) return
+    smokeBuilt = true
+    const smokeTex = trackTex(createSmokePuffTexture())
+    const smokeSections = selectFlareSmokeSections(layout.grandstands, 2)
+    const maxSmokePuffs = 14
+    for (let i = 0; i < maxSmokePuffs; i++) {
+      const sec = smokeSections[i % Math.max(1, smokeSections.length)]
+      if (!sec) break
+      const mat = trackMat(new SpriteMaterial({
+        map: smokeTex,
+        color: sec.accentColor,
+        transparent: true,
+        opacity: 0.22,
+        depthWrite: false,
+        blending: NormalBlending,
+      }))
+      const sprite = new Sprite(mat)
+      const cosS = Math.cos(sec.yaw)
+      const sinS = Math.sin(sec.yaw)
+      const backDist = sec.depth * 0.5 + 3.2
+      const spreadX = (deterministicHash(i * 23.1 + 7) - 0.5) * 8.0
+      const baseX = sec.x + spreadX * cosS - backDist * sinS
+      const baseZ = sec.z - spreadX * sinS - backDist * cosS
+      const baseY = 5.4
+      sprite.position.set(baseX, baseY, baseZ)
+      sprite.scale.set(5.5, 5.5, 1)
+      smokeGroup.add(sprite)
+      smokePuffs.push({
+        sprite,
+        mat,
+        baseX,
+        baseY,
+        baseZ,
+        phase: deterministicHash(i * 11.7 + 3),
+        speed: 0.14 + deterministicHash(i * 5.9 + 1) * 0.1,
+        driftX: (deterministicHash(i * 3.7 + 9) - 0.3) * 4.5,
+        driftZ: (deterministicHash(i * 7.3 + 4) - 0.5) * 2.5,
+      })
+    }
+  }
+  group.add(smokeGroup)
+
+  let crowdAnimActive = false
+  let smokeActiveCount = 0
+
   const applyCrowdQuality = (tier) => {
     const stripCfg = getCrowdStripConfig(tier)
+    const fx = getCrowdEffectsConfig(tier)
     if (stripCfg.clustered) {
       ensureHighCrowdStrips()
       crowdClusterGroup.visible = true
@@ -942,6 +1274,39 @@ export function createTrackAtmosphere(circuit, options = {}) {
       crowdLowGroup.visible = true
       crowdClusterGroup.visible = false
       crowdDepthGroup.visible = false
+    }
+
+    crowdAnimActive = fx.animateCrowd
+    crowdUniforms.uBounceAmp.value = fx.bounceAmp
+    crowdUniforms.uSwayAmp.value = fx.swayAmp
+    crowdUniforms.uWaveFreq.value = fx.waveFreq
+    crowdUniforms.uFlashActive.value = fx.cameraFlashes ? 1.0 : 0.0
+
+    if (fx.railingBanners) ensureRailingBanners()
+    railingBannerGroup.visible = fx.railingBanners
+
+    if (fx.wavingFlags) ensureWavingFlags()
+    wavingFlagGroup.visible = fx.wavingFlags
+    if (handFlagPoles && handFlagCloths) {
+      const activeFlags = fx.wavingFlags
+        ? Math.max(0, Math.round(wavingFlagTransforms.length * fx.flagScale))
+        : 0
+      handFlagPoles.count = activeFlags
+      handFlagCloths.count = activeFlags
+    }
+
+    if (fx.cameraFlashes) ensureCameraFlashes()
+    if (flashPoints && flashGeo) {
+      flashPoints.visible = fx.cameraFlashes
+      const maxFlashes = Math.floor(flashPositions.length / 3)
+      flashGeo.setDrawRange(0, fx.cameraFlashes ? Math.round(maxFlashes * fx.flashScale) : 0)
+    }
+
+    if (fx.flareSmoke) ensureFlareSmoke()
+    smokeGroup.visible = fx.flareSmoke
+    smokeActiveCount = fx.flareSmoke ? Math.min(smokePuffs.length, fx.smokeCount) : 0
+    for (let i = 0; i < smokePuffs.length; i++) {
+      smokePuffs[i].sprite.visible = i < smokeActiveCount
     }
   }
 
@@ -1689,10 +2054,35 @@ export function createTrackAtmosphere(circuit, options = {}) {
   }
   updateStartLights(null)
 
+  const updateCrowd = (dt) => {
+    if (!crowdAnimActive) return
+    const safeDt = Math.min(0.1, Math.max(0, Number(dt) || 0))
+    const t = crowdUniforms.uTime.value + safeDt
+    crowdUniforms.uTime.value = t
+
+    if (smokeActiveCount > 0) {
+      for (let i = 0; i < smokeActiveCount; i++) {
+        const p = smokePuffs[i]
+        const life = (t * p.speed + p.phase) % 1
+        const s = 4.5 + life * 9.5
+        p.sprite.position.set(
+          p.baseX + p.driftX * life + Math.sin(t * 0.7 + p.phase * 6.28) * 1.1,
+          p.baseY + life * 11.5,
+          p.baseZ + p.driftZ * life
+        )
+        p.sprite.scale.set(s, s, 1)
+        const fadeIn = life < 0.2 ? life / 0.2 : 1.0
+        const fadeOut = life > 0.45 ? 1.0 - (life - 0.45) / 0.55 : 1.0
+        p.mat.opacity = 0.26 * fadeIn * fadeOut
+      }
+    }
+  }
+
   return {
     group,
     layout,
     applyQuality,
+    updateCrowd,
     updateStartLights,
     dispose() {
       for (let i = 0; i < geometries.length; i++) geometries[i].dispose()

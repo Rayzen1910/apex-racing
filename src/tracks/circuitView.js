@@ -264,6 +264,7 @@ export function createCircuitView(circuit, options = {}) {
         windUniforms.uWindTime.value = timeSec
       }
     },
+    updateCrowd: (dt) => atmosphere.updateCrowd(dt),
     updateStartLights: (raceState) => atmosphere.updateStartLights(raceState),
     dispose() {
       atmosphere.dispose()

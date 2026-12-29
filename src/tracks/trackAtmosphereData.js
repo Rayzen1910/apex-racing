@@ -222,6 +222,108 @@ export function getCrowdStripConfig(tier = 'medium') {
   return CROWD_STRIP_CONFIG[tier] ?? CROWD_STRIP_CONFIG.medium
 }
 
+// Hanging grandstand railing banner slogans/colors (fictional teams only).
+export const RAILING_BANNERS = Object.freeze([
+  Object.freeze({ team: 'APEX', slogan: 'PUSH BEYOND', bg: '#0e1116', accent: '#e1062c', fg: '#f8fafc' }),
+  Object.freeze({ team: 'VELOX', slogan: 'PURE SPEED', bg: '#0f172a', accent: '#16c784', fg: '#f8fafc' }),
+  Object.freeze({ team: 'SOLARIS', slogan: 'CHASSIS LAB', bg: '#181d25', accent: '#f59e0b', fg: '#fef08a' }),
+  Object.freeze({ team: 'VALKYRIE', slogan: 'AERO DYNAMICS', bg: '#0f172a', accent: '#38bdf8', fg: '#e2e8f0' }),
+  Object.freeze({ team: 'VERIDIAN', slogan: 'FULL THROTTLE', bg: '#064e3b', accent: '#16c784', fg: '#ecfdf5' }),
+])
+
+// Pure-JS GPU crowd animation & fan-prop scaling per quality tier.
+// Low stays completely static and clean (no flashes, no smoke, no extra flags).
+export const CROWD_EFFECTS_CONFIG = Object.freeze({
+  low: Object.freeze({
+    animateCrowd: false,
+    bounceAmp: 0,
+    swayAmp: 0,
+    waveFreq: 0,
+    railingBanners: false,
+    wavingFlags: false,
+    flagScale: 0,
+    cameraFlashes: false,
+    flashScale: 0,
+    flareSmoke: false,
+    smokeCount: 0,
+  }),
+  medium: Object.freeze({
+    animateCrowd: true,
+    bounceAmp: 0.055,
+    swayAmp: 0.045,
+    waveFreq: 0.16,
+    railingBanners: true,
+    wavingFlags: true,
+    flagScale: 0.5,
+    cameraFlashes: true,
+    flashScale: 0.55,
+    flareSmoke: false,
+    smokeCount: 0,
+  }),
+  high: Object.freeze({
+    animateCrowd: true,
+    bounceAmp: 0.065,
+    swayAmp: 0.055,
+    waveFreq: 0.16,
+    railingBanners: true,
+    wavingFlags: true,
+    flagScale: 1.0,
+    cameraFlashes: true,
+    flashScale: 1.0,
+    flareSmoke: true,
+    smokeCount: 10,
+  }),
+  ultra: Object.freeze({
+    animateCrowd: true,
+    bounceAmp: 0.075,
+    swayAmp: 0.06,
+    waveFreq: 0.16,
+    railingBanners: true,
+    wavingFlags: true,
+    flagScale: 1.0,
+    cameraFlashes: true,
+    flashScale: 1.0,
+    flareSmoke: true,
+    smokeCount: 14,
+  }),
+})
+
+export function getCrowdEffectsConfig(tier = 'medium') {
+  return CROWD_EFFECTS_CONFIG[tier] ?? CROWD_EFFECTS_CONFIG.medium
+}
+
+// Compute a decorrelated horizontal UV offset for a grandstand seating row
+// so raised cheering arms never line up vertically across neighboring tiers.
+export function computeCrowdRowUvOffset(standIdx, deckIdx, tierIdx, bayIdx, hashSeed = 0) {
+  const golden = 0.61803398875
+  const raw = hashSeed + standIdx * 0.173 + deckIdx * 0.419 + tierIdx * golden + bayIdx * 0.293
+  return ((raw % 1) + 1) % 1
+}
+
+// Minor visual fix constants: nudge plastic seat backs behind and slightly lower
+// than the alpha-cutout crowd strip planes so they never poke diagonally behind shoulders.
+export const SEAT_BACK_OFFSET = Object.freeze({
+  zDelta: -0.62,
+  yOffset: 0.14,
+  height: 0.34,
+  depth: 0.12,
+  tiltX: -0.03,
+})
+
+// Select up to `maxSections` outer corner grandstand sections for subtle flare smoke plumes.
+export function selectFlareSmokeSections(grandstands, maxSections = 2) {
+  if (!Array.isArray(grandstands) || maxSections <= 0) return []
+  const corners = grandstands.filter((g) => !g.isMain)
+  if (corners.length === 0) return grandstands.slice(0, maxSections)
+  const picked = []
+  // Spread picks across different corners (first and roughly middle/last)
+  picked.push(corners[0])
+  if (maxSections >= 2 && corners.length >= 2) {
+    picked.push(corners[Math.floor(corners.length * 0.6)])
+  }
+  return picked.slice(0, maxSections)
+}
+
 // Map raceSession.state to 5-light start gantry state.
 // Countdown illuminates 1..5 red lights sequentially; GO / running / paused / finished turns all 5 off.
 // Optional `out` object allows zero-allocation reuse in the render loop.

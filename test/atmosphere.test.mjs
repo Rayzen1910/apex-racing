@@ -15,6 +15,12 @@ import {
   getSpectatorHeadColor,
   CROWD_STRIP_CONFIG,
   getCrowdStripConfig,
+  RAILING_BANNERS,
+  CROWD_EFFECTS_CONFIG,
+  getCrowdEffectsConfig,
+  computeCrowdRowUvOffset,
+  SEAT_BACK_OFFSET,
+  selectFlareSmokeSections,
   computeStartLightsState,
   computeMarshalFlagState,
   formatLedScreenState,
@@ -404,4 +410,83 @@ test('quality tier density scales cleanly from low to medium/high/ultra', () => 
     assert.equal(tier.fanZoneCanopies, true)
     assert.equal(tier.skyline, true)
   }
+})
+
+test('railing banners use fictional teams only and crowd effects scale cleanly by tier', () => {
+  assert.ok(RAILING_BANNERS.length >= 5)
+  for (const banner of RAILING_BANNERS) {
+    const upperTeam = banner.team.toUpperCase()
+    const upperSlogan = banner.slogan.toUpperCase()
+    for (const banned of BANNED_REAL_BRANDS) {
+      assert.equal(upperTeam.includes(banned), false, `Banner team "${banner.team}" must not contain "${banned}"`)
+      assert.equal(upperSlogan.includes(banned), false, `Banner slogan "${banner.slogan}" must not contain "${banned}"`)
+    }
+  }
+
+  // Low stays completely static and clean
+  const low = getCrowdEffectsConfig('low')
+  assert.equal(low.animateCrowd, false)
+  assert.equal(low.bounceAmp, 0)
+  assert.equal(low.swayAmp, 0)
+  assert.equal(low.railingBanners, false)
+  assert.equal(low.wavingFlags, false)
+  assert.equal(low.flagScale, 0)
+  assert.equal(low.cameraFlashes, false)
+  assert.equal(low.flashScale, 0)
+  assert.equal(low.flareSmoke, false)
+  assert.equal(low.smokeCount, 0)
+
+  // Medium enables crowd animation, banners, waving flags, and camera flashes; no smoke yet
+  const med = getCrowdEffectsConfig('medium')
+  assert.equal(med.animateCrowd, true)
+  assert.ok(med.bounceAmp > 0 && med.swayAmp > 0 && med.waveFreq > 0)
+  assert.equal(med.railingBanners, true)
+  assert.equal(med.wavingFlags, true)
+  assert.ok(med.flagScale > 0 && med.flagScale < 1)
+  assert.equal(med.cameraFlashes, true)
+  assert.ok(med.flashScale > 0 && med.flashScale < 1)
+  assert.equal(med.flareSmoke, false)
+  assert.equal(med.smokeCount, 0)
+
+  // High/Ultra enable full flags, flashes, and subtle flare smoke plumes
+  const high = getCrowdEffectsConfig('high')
+  const ultra = getCrowdEffectsConfig('ultra')
+  for (const fx of [high, ultra]) {
+    assert.equal(fx.animateCrowd, true)
+    assert.equal(fx.railingBanners, true)
+    assert.equal(fx.wavingFlags, true)
+    assert.equal(fx.flagScale, 1)
+    assert.equal(fx.cameraFlashes, true)
+    assert.equal(fx.flashScale, 1)
+    assert.equal(fx.flareSmoke, true)
+    assert.ok(fx.smokeCount >= 8)
+  }
+  assert.ok(ultra.smokeCount >= high.smokeCount)
+  assert.ok(CROWD_EFFECTS_CONFIG.low.animateCrowd === false)
+})
+
+test('row UV offset helper decorrelates neighboring tiers and seat-back nudge stays behind strips', () => {
+  const offsets = []
+  for (let tier = 0; tier < 5; tier++) {
+    const u = computeCrowdRowUvOffset(0, 0, tier, 0, 0.12)
+    assert.ok(u >= 0 && u < 1, `UV offset must be in [0, 1), got ${u}`)
+    offsets.push(u)
+  }
+  for (let i = 1; i < offsets.length; i++) {
+    assert.ok(Math.abs(offsets[i] - offsets[i - 1]) > 0.1, 'neighboring tiers should not align vertically')
+  }
+
+  // Seat backs nudged behind (more negative zDelta) and lower than crowd strip height
+  assert.ok(SEAT_BACK_OFFSET.zDelta <= -0.55)
+  assert.ok(SEAT_BACK_OFFSET.height <= 0.36)
+  assert.ok(SEAT_BACK_OFFSET.yOffset + SEAT_BACK_OFFSET.height * 0.5 < 0.35)
+
+  // Smoke section picker chooses up to 2 distinct outer corner grandstands
+  const circuit = createCircuitData()
+  const layout = buildAtmosphereLayout(circuit)
+  const picked = selectFlareSmokeSections(layout.grandstands, 2)
+  assert.equal(picked.length, 2)
+  assert.notEqual(picked[0].id, picked[1].id)
+  assert.equal(picked[0].isMain, false)
+  assert.equal(picked[1].isMain, false)
 })
