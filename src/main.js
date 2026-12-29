@@ -556,6 +556,7 @@ startLoop(renderer, (dt) => {
   }
 
   frameMs += (dt * 1000 - frameMs) * 0.05
+  circuitView.updateStartLights(inMenu ? null : raceSession.state)
   hud.update(car.state, controls.last, raceSession.state, car.cfg.maxRpm)
   overlays.update(raceSession.state)
   settingsPanel.updateActiveDevice(controls.last, gamepad.connected)

@@ -17,6 +17,7 @@ import {
   Color,
 } from 'three'
 import { getQualityPreset } from '../effects/qualityTiers.js'
+import { createTrackAtmosphere } from './trackAtmosphere.js'
 
 function buildRibbon(points, innerOffset, outerOffset, y, colorFn = null, uvScaleV = 0.08) {
   const n = points.length
@@ -138,7 +139,12 @@ export function createCircuitView(circuit, options = {}) {
     applySurfaceMaps(runoffMat, useMaps ? textureSet.get('gravel') : null, 0xb8a98a, { roughness: 0.95 })
     applySurfaceMaps(asphaltMat, useMaps ? textureSet.get('asphalt') : null, 0x2b3038, { roughness: 0.84 })
     applySurfaceMaps(kerbMat, useMaps ? textureSet.get('kerb') : null, 0xffffff, { roughness: 0.68, useColorMap: false })
+    atmosphere.applyQuality(preset.id)
   }
+
+  // Trackside Formula-style atmosphere (grandstands, pit complex, start lights gantry, props)
+  const atmosphere = createTrackAtmosphere(circuit, { qualityTier: initialPreset.id })
+  group.add(atmosphere.group)
   applyQuality(initialPreset.id, initialTextures)
 
   // 5. Start/Finish checkered line
@@ -158,21 +164,6 @@ export function createCircuitView(circuit, options = {}) {
       sfGroup.add(m)
     }
   }
-  // Overhead start/finish gantry arch
-  const gantryMat = trackMat(new MeshLambertMaterial({ color: 0x181d25 }))
-  const accentMat = trackMat(new MeshLambertMaterial({ color: 0xe1062c }))
-  const pillarGeo = trackGeo(new BoxGeometry(1.0, 8.0, 1.0))
-  const leftPillar = new Mesh(pillarGeo, gantryMat)
-  leftPillar.position.set(-(halfWidth + 2.5), 4.0, 0)
-  const rightPillar = new Mesh(pillarGeo, gantryMat)
-  rightPillar.position.set(halfWidth + 2.5, 4.0, 0)
-  const beamGeo = trackGeo(new BoxGeometry(circuit.width + 6.0, 1.4, 1.2))
-  const beam = new Mesh(beamGeo, gantryMat)
-  beam.position.set(0, 7.6, 0)
-  const stripGeo = trackGeo(new BoxGeometry(circuit.width + 6.1, 0.35, 1.25))
-  const strip = new Mesh(stripGeo, accentMat)
-  strip.position.set(0, 8.45, 0)
-  sfGroup.add(leftPillar, rightPillar, beam, strip)
   group.add(sfGroup)
 
   // 6. Ordered checkpoint ground lines (subtle cyan markers)
@@ -208,40 +199,7 @@ export function createCircuitView(circuit, options = {}) {
   if (barrierMesh.instanceColor) barrierMesh.instanceColor.needsUpdate = true
   group.add(barrierMesh)
 
-  // 8. Instanced grandstands along main straight
-  const standGeo = trackGeo(new BoxGeometry(16, 6, 12))
-  const standMat = trackMat(new MeshLambertMaterial({ color: 0x2a313c }))
-  const standCount = 4
-  const stands = new InstancedMesh(standGeo, standMat, standCount)
-  for (let i = 0; i < standCount; i++) {
-    dummy.position.set(-(barrierOffset + 14), 3, -60 + i * 32)
-    dummy.rotation.set(0, 0, 0)
-    dummy.scale.set(1, 1, 1)
-    dummy.updateMatrix()
-    stands.setMatrixAt(i, dummy.matrix)
-  }
-  stands.instanceMatrix.needsUpdate = true
-  group.add(stands)
-
-  // 9. Instanced light poles around the circuit
-  const poleGeo = trackGeo(new CylinderGeometry(0.18, 0.25, 9, 6))
-  const poleMat = trackMat(new MeshLambertMaterial({ color: 0x525d6b }))
-  const poleIndices = []
-  for (let i = 0; i < points.length; i += 10) poleIndices.push(i)
-  const poles = new InstancedMesh(poleGeo, poleMat, poleIndices.length)
-  for (let i = 0; i < poleIndices.length; i++) {
-    const p = points[poleIndices[i]]
-    const side = i % 2 === 0 ? 1 : -1
-    dummy.position.set(p.x + p.nx * (barrierOffset + 3) * side, 4.5, p.z + p.nz * (barrierOffset + 3) * side)
-    dummy.rotation.set(0, 0, 0)
-    dummy.scale.set(1, 1, 1)
-    dummy.updateMatrix()
-    poles.setMatrixAt(i, dummy.matrix)
-  }
-  poles.instanceMatrix.needsUpdate = true
-  group.add(poles)
-
-  // 10. Instanced stylized low-poly trees around outer perimeter
+  // 8. Instanced stylized low-poly trees around outer perimeter
   const trunkGeo = trackGeo(new CylinderGeometry(0.4, 0.6, 4, 5))
   const trunkMat = trackMat(new MeshLambertMaterial({ color: 0x5c4033 }))
   const crownGeo = trackGeo(new ConeGeometry(3.2, 7.5, 6))
@@ -250,7 +208,7 @@ export function createCircuitView(circuit, options = {}) {
   for (let i = 0; i < points.length; i += 4) {
     const p = points[i]
     const side = i % 8 === 0 ? -1 : 1
-    const dist = barrierOffset + 22 + ((i * 7) % 18)
+    const dist = barrierOffset + 26 + ((i * 7) % 18)
     treeCoords.push([p.x + p.nx * dist * side, p.z + p.nz * dist * side])
   }
   const trunks = new InstancedMesh(trunkGeo, trunkMat, treeCoords.length)
@@ -275,7 +233,9 @@ export function createCircuitView(circuit, options = {}) {
   return {
     group,
     applyQuality,
+    updateStartLights: (raceState) => atmosphere.updateStartLights(raceState),
     dispose() {
+      atmosphere.dispose()
       for (let i = 0; i < geometries.length; i++) geometries[i].dispose()
       for (let i = 0; i < materials.length; i++) materials[i].dispose()
       geometries.length = 0
