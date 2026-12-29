@@ -1,6 +1,7 @@
 // Pure-JS race session state machine for Time Trial.
 // Zero Three.js, cannon-es, or DOM imports so Node unit tests run directly.
 import { createLapTracker } from './lapTracker.js'
+import { createTrackLimitsState, resetTrackLimitsState, stepTrackLimits } from './trackLimits.js'
 
 export const RACE_PHASES = Object.freeze({
   COUNTDOWN: 'countdown',
@@ -42,9 +43,11 @@ export function createRaceSession(checkpoints, options = {}) {
     goFlashSeconds: options.goFlashSeconds ?? DEFAULT_RACE_CONFIG.goFlashSeconds,
     modeLabel: options.modeLabel ?? DEFAULT_RACE_CONFIG.modeLabel,
     positionLabel: options.positionLabel ?? DEFAULT_RACE_CONFIG.positionLabel,
+    trackLimitsEnabled: Boolean(options.trackLimitsEnabled),
   }
   const isOffTrackFn = options.isOffTrack ?? null
   const tracker = createLapTracker(checkpoints)
+  const trackLimits = createTrackLimitsState()
 
   const state = {
     phase: RACE_PHASES.COUNTDOWN,
@@ -71,7 +74,19 @@ export function createRaceSession(checkpoints, options = {}) {
     modeLabel: cfg.modeLabel,
     positionLabel: cfg.positionLabel,
     standings: null,
+    trackLimitsEnabled: cfg.trackLimitsEnabled,
+    trackLimitsViolations: 0,
+    penaltySeconds: 0,
+    trackLimitsToast: '',
+    trackLimitsTone: 'none',
     isDrivingAllowed: cfg.countdownSeconds <= 0,
+  }
+
+  function syncTrackLimits() {
+    state.trackLimitsViolations = trackLimits.violations
+    state.penaltySeconds = trackLimits.penaltySeconds
+    state.trackLimitsToast = trackLimits.toastText
+    state.trackLimitsTone = trackLimits.toastTone
   }
 
   function syncFromTracker() {
@@ -162,10 +177,16 @@ export function createRaceSession(checkpoints, options = {}) {
         cfg.positionLabel = next.positionLabel
         state.positionLabel = cfg.positionLabel
       }
+      if (next.trackLimitsEnabled != null) {
+        cfg.trackLimitsEnabled = Boolean(next.trackLimitsEnabled)
+        state.trackLimitsEnabled = cfg.trackLimitsEnabled
+      }
     },
     // Full restart: returns to countdown with clean timers, checkpoints, and results.
     restart(x = null, z = null) {
       tracker.reset(true)
+      resetTrackLimitsState(trackLimits)
+      syncTrackLimits()
       state.completedLaps.length = 0
       state.totalTime = 0
       state.currentLap = 1
@@ -222,6 +243,13 @@ export function createRaceSession(checkpoints, options = {}) {
       const offNow = isOffTrackFn ? isOffTrackFn(x, z) : false
       state.offTrack = offNow
       if (offNow) state.lapValid = false
+      if (cfg.trackLimitsEnabled) {
+        stepTrackLimits(trackLimits, offNow, dt, true)
+        syncTrackLimits()
+      } else if (state.trackLimitsToast) {
+        resetTrackLimitsState(trackLimits)
+        syncTrackLimits()
+      }
 
       const lapState = tracker.step(x, z, dt)
       if (lapState.lapJustCompleted) {

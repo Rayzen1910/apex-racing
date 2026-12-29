@@ -29,6 +29,12 @@ export function createHud(root) {
         <span id="ers-pct">100%</span>
         <span id="slipstream-pill" hidden>SLIPSTREAM</span>
       </div>
+      <div id="tyre-row" aria-label="Tyre compound and wear">
+        <span id="tyre-pill" class="is-medium">M</span>
+        <div id="tyre-track"><div id="tyre-fill" class="is-medium"></div></div>
+        <span id="tyre-pct">100%</span>
+        <span id="tyre-note" hidden></span>
+      </div>
       <div class="dash-inputs">
         <div class="dash-bar-cell">
           <div class="dash-bar-head"><span class="hud-k">THR</span><span class="hud-pct hud-pct-thr"><span id="thr">0</span>%</span></div>
@@ -52,6 +58,7 @@ export function createHud(root) {
   for (const id of [
     'dash', 'mode-label', 'pos-label', 'lapvalid',
     'speed', 'gear', 'rpm', 'rpm-fill', 'ers-pill', 'ers-fill', 'ers-pct', 'slipstream-pill',
+    'tyre-pill', 'tyre-fill', 'tyre-pct', 'tyre-note',
     'thr', 'thr-bar', 'brk', 'brk-bar', 'str',
     'lap', 'lap-total', 'cp', 'laptime', 'bestlap', 'totaltime',
     'src', 'damage-pill', 'debug',
@@ -62,7 +69,7 @@ export function createHud(root) {
   const set = (id, v, prop = 'textContent') => { if (shown[id] !== v) el[id][prop] = shown[id] = v }
   return {
     debug: el.debug,
-    update(s, source, raceState = null, maxRpm = 12500, damageState = null, ersState = null, aeroState = null) {
+    update(s, source, raceState = null, maxRpm = 12500, damageState = null, ersState = null, aeroState = null, tyreState = null) {
       set('speed', Math.round(s.kmh)); set('gear', s.gear); set('rpm', Math.round(s.rpm / 50) * 50)
       const rpmPct = Math.round(Math.max(0, Math.min(1, s.rpm / (maxRpm || 12500))) * 50) * 2
       if (shown._rpmPct !== rpmPct) {
@@ -161,6 +168,37 @@ export function createHud(root) {
         shown._aeroText = aeroText
         el['slipstream-pill'].textContent = aeroText
         el['slipstream-pill'].classList.toggle('is-dirty', aeroText === 'DIRTY AIR')
+      }
+      if (tyreState) {
+        const comp = tyreState.compound || 'medium'
+        const compLetter = comp === 'soft' ? 'S' : (comp === 'hard' ? 'H' : 'M')
+        if (shown._tyreComp !== comp) {
+          shown._tyreComp = comp
+          el['tyre-pill'].textContent = compLetter
+          el['tyre-pill'].className = `is-${comp}`
+        }
+        const wearPct = Math.round(Math.max(0, Math.min(100, tyreState.wearPct ?? (tyreState.wear ?? 1) * 100)))
+        if (shown._tyrePct !== wearPct) {
+          shown._tyrePct = wearPct
+          el['tyre-fill'].style.width = wearPct + '%'
+          el['tyre-pct'].textContent = wearPct + '%'
+        }
+        const wearCls = wearPct <= 22 ? 'is-crit' : (wearPct <= 45 ? 'is-warn' : `is-${comp}`)
+        if (shown._tyreWearCls !== wearCls) {
+          shown._tyreWearCls = wearCls
+          el['tyre-fill'].className = wearCls
+        }
+        const noteText = tyreState.status && tyreState.status !== 'OK' ? tyreState.status : ''
+        const noteHidden = noteText === ''
+        if (shown._tyreNoteHidden !== noteHidden) {
+          shown._tyreNoteHidden = noteHidden
+          el['tyre-note'].hidden = noteHidden
+        }
+        if (!noteHidden && shown._tyreNoteText !== noteText) {
+          shown._tyreNoteText = noteText
+          el['tyre-note'].textContent = noteText
+          el['tyre-note'].classList.toggle('is-marbles', noteText === 'MARBLES')
+        }
       }
     },
     destroy() {

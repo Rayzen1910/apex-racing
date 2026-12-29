@@ -14,6 +14,7 @@ export function createRaceOverlays(root, { onPauseToggle, onResume, onRestart, o
   root.innerHTML = `
     <div id="hit-flash" aria-hidden="true"></div>
     <div id="flag-banner" hidden role="status" aria-live="polite"><span id="flag-chip"></span><span id="flag-text"></span></div>
+    <div id="track-limits-toast" hidden role="status" aria-live="polite"></div>
     <button id="pause-btn" type="button" aria-label="Pause race">Pause</button>
     <div id="intro-overlay" hidden role="region" aria-label="Pre-race broadcast intro">
       <div class="intro-lower-third">
@@ -80,8 +81,8 @@ export function createRaceOverlays(root, { onPauseToggle, onResume, onRestart, o
           </div>
           <div id="res-standings-wrap" hidden>
             <div class="race-subhead">CLASSIFICATION</div>
-            <table class="results-table">
-              <thead><tr><th>Pos</th><th>Driver</th><th>Team</th><th>Lap</th></tr></thead>
+            <table class="results-table results-classification">
+              <thead><tr><th>Pos</th><th>Driver</th><th class="col-team">Team</th><th>Time</th><th>Pen</th><th>Pts</th></tr></thead>
               <tbody id="res-standings"></tbody>
             </table>
           </div>
@@ -105,6 +106,7 @@ export function createRaceOverlays(root, { onPauseToggle, onResume, onRestart, o
   const flagBannerEl = root.querySelector('#flag-banner')
   const flagChipEl = root.querySelector('#flag-chip')
   const flagTextEl = root.querySelector('#flag-text')
+  const trackLimitsToastEl = root.querySelector('#track-limits-toast')
   const pauseBtn = root.querySelector('#pause-btn')
   const pauseKicker = root.querySelector('#pause-kicker')
   const resultsTitle = root.querySelector('#results-title')
@@ -177,6 +179,7 @@ export function createRaceOverlays(root, { onPauseToggle, onResume, onRestart, o
   let lastLitCount = -1
   let lastGoActive = false
   let lastFlagKey = ''
+  let lastLimitsKey = ''
   let renderedResultsCount = -1
   let menuOpen = false
   let flashTimer = null
@@ -261,12 +264,14 @@ export function createRaceOverlays(root, { onPauseToggle, onResume, onRestart, o
         pauseBtn.hidden = true
         countdownEl.hidden = true
         if (flagBannerEl) flagBannerEl.hidden = true
+        if (trackLimitsToastEl) trackLimitsToastEl.hidden = true
         if (hitFlashEl) hitFlashEl.style.opacity = '0'
         lastPhase = ''
         lastCountdown = ''
         lastLitCount = -1
         lastGoActive = false
         lastFlagKey = ''
+        lastLimitsKey = ''
       }
     },
     update(raceState, introActive = false, flagState = null) {
@@ -285,6 +290,20 @@ export function createRaceOverlays(root, { onPauseToggle, onResume, onRestart, o
             flagBannerEl.className = `flag-${flagState.tone || 'none'}`
             flagChipEl.textContent = flagState.chip || ''
             flagTextEl.textContent = flagState.label || flagState.flag
+          }
+        }
+      }
+
+      const limitsToast = (!introActive && phase === 'running' && raceState.trackLimitsToast) ? raceState.trackLimitsToast : ''
+      const limitsTone = limitsToast ? (raceState.trackLimitsTone || 'warning') : ''
+      const limitsKey = limitsToast ? `${limitsTone}|${limitsToast}` : ''
+      if (limitsKey !== lastLimitsKey) {
+        lastLimitsKey = limitsKey
+        if (trackLimitsToastEl) {
+          trackLimitsToastEl.hidden = !limitsToast
+          if (limitsToast) {
+            trackLimitsToastEl.textContent = limitsToast
+            trackLimitsToastEl.className = `is-${limitsTone}`
           }
         }
       }
@@ -322,8 +341,11 @@ export function createRaceOverlays(root, { onPauseToggle, onResume, onRestart, o
 
         if (phase === 'finished' && renderedResultsCount !== raceState.completedLaps.length) {
           renderedResultsCount = raceState.completedLaps.length
+          const penSec = Number(raceState.penaltySeconds) || 0
           resBest.textContent = formatRaceTime(raceState.bestLapTime)
-          resTotal.textContent = formatRaceTime(raceState.totalTime)
+          resTotal.textContent = penSec > 0
+            ? `${formatRaceTime(raceState.totalTime + penSec)} (+${penSec}s)`
+            : formatRaceTime(raceState.totalTime)
           resValid.textContent = `${raceState.validLaps}/${raceState.totalLaps}`
           resLaps.innerHTML = ''
           for (const entry of raceState.completedLaps) {
@@ -349,10 +371,21 @@ export function createRaceOverlays(root, { onPauseToggle, onResume, onRestart, o
               const tdName = document.createElement('td')
               tdName.textContent = row.name
               const tdTeam = document.createElement('td')
+              tdTeam.className = 'col-team'
               tdTeam.textContent = row.team
-              const tdLap = document.createElement('td')
-              tdLap.textContent = row.finished ? 'FIN' : `L${row.lap}`
-              tr.append(tdPos, tdName, tdTeam, tdLap)
+              const tdTime = document.createElement('td')
+              tdTime.textContent = row.finished && Number.isFinite(row.finishTime)
+                ? formatRaceTime(row.finishTime)
+                : `L${row.lap}`
+              const tdPen = document.createElement('td')
+              const rowPen = Number(row.penaltySeconds) || 0
+              tdPen.textContent = rowPen > 0 ? `+${rowPen}s` : '--'
+              if (rowPen > 0) tdPen.className = 'res-pen'
+              const tdPts = document.createElement('td')
+              const rowPts = Number(row.pointsEarned) || 0
+              tdPts.textContent = rowPts > 0 ? `+${rowPts}` : '0'
+              tdPts.className = rowPts > 0 ? 'res-pts' : 'res-pts-zero'
+              tr.append(tdPos, tdName, tdTeam, tdTime, tdPen, tdPts)
               resStandings.append(tr)
             }
           } else {

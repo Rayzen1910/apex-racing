@@ -17,6 +17,16 @@ import {
   createEmptyRecords,
 } from '../race/gameModes.js'
 import { DEFAULT_GRID_ROSTER } from '../ai/gridConfig.js'
+import {
+  TYRE_OPTIONS,
+  DEFAULT_TYRE_ID,
+  getTyreSpec,
+  validateTyreId,
+} from '../race/tyreModel.js'
+import {
+  createEmptyChampionship,
+  getSortedDriverStandings,
+} from '../race/championship.js'
 import { formatRaceTime } from './RaceOverlays.js'
 
 function toCssHex(color, fallback = '#E1062C') {
@@ -32,9 +42,13 @@ export function createMainMenu(root, {
   initialLaps = DEFAULT_LAP_COUNT,
   initialAiCount = DEFAULT_AI_COUNT,
   initialDifficulty = DEFAULT_DIFFICULTY_ID,
+  initialTyre = DEFAULT_TYRE_ID,
   initialRecords = createEmptyRecords(),
+  initialChampionship = createEmptyChampionship(),
   onPlay,
   onDifficultyChange,
+  onTyreChange,
+  onResetChampionship,
   onOpenControls,
 } = {}) {
   const playableModes = GAME_MODES.filter((m) => m.enabled)
@@ -61,6 +75,10 @@ export function createMainMenu(root, {
 
   const difficultyButtonsHtml = DIFFICULTY_OPTIONS.map((d) => (
     `<button class="diff-pill" type="button" data-difficulty="${d.id}" aria-pressed="false" aria-label="${d.label}" title="${d.label}">${d.shortLabel}</button>`
+  )).join('')
+
+  const tyreButtonsHtml = TYRE_OPTIONS.map((t) => (
+    `<button class="tyre-pill is-${t.id}" type="button" data-tyre="${t.id}" aria-pressed="false" aria-label="${t.label} tyre" title="${t.label} — ${t.summary}"><i class="tyre-dot"></i><span>${t.shortLabel}</span> ${t.label.slice(0, 3)}</button>`
   )).join('')
 
   const gridRowsHtml = DEFAULT_GRID_ROSTER.map((slot, i) => (
@@ -138,6 +156,16 @@ export function createMainMenu(root, {
             </div>
           </div>
 
+          <div id="lobby-tyre-row" class="lobby-laps-row">
+            <div class="lobby-diff-head">
+              <span class="menu-label">TYRE COMPOUND</span>
+              <span id="lobby-tyre-label" class="lobby-diff-name">MEDIUM · BALANCED GRIP &amp; WEAR</span>
+            </div>
+            <div class="tyre-pills" role="group" aria-label="Tyre compound">
+              ${tyreButtonsHtml}
+            </div>
+          </div>
+
           <div id="lobby-ai-row" class="lobby-laps-row" hidden>
             <span class="menu-label">AI RIVALS</span>
             <div class="ai-pills" role="group" aria-label="AI opponent count">
@@ -200,6 +228,8 @@ export function createMainMenu(root, {
   const lapBtns = [...root.querySelectorAll('.lap-pill')]
   const aiBtns = [...root.querySelectorAll('.ai-pill')]
   const diffBtns = [...root.querySelectorAll('.diff-pill')]
+  const tyreBtns = [...root.querySelectorAll('.tyre-pill')]
+  const tyreLabelEl = root.querySelector('#lobby-tyre-label')
   const aiRowEl = root.querySelector('#lobby-ai-row')
   const diffRowEl = root.querySelector('#lobby-difficulty-row')
   const diffLabelEl = root.querySelector('#lobby-difficulty-label')
@@ -229,7 +259,9 @@ export function createMainMenu(root, {
   let selectedLaps = validateLapCount(initialLaps)
   let selectedAiCount = validateAiCount(initialAiCount)
   let selectedDifficulty = validateDifficultyId(initialDifficulty)
+  let selectedTyre = validateTyreId(initialTyre)
   let records = initialRecords || createEmptyRecords()
+  let championship = initialChampionship || createEmptyChampionship()
   let activeDrawer = 'mode' // 'mode' | 'records' | 'none'
   let lastInputLabel = ''
 
@@ -239,6 +271,17 @@ export function createMainMenu(root, {
     const lapSummary = (entry) => LAP_OPTIONS.map((l) => (
       `<span>${l}L: <b>${formatRaceTime(entry.bestTotalByLaps?.[String(l)] ?? null)}</b></span>`
     )).join('')
+    const champRows = getSortedDriverStandings(championship)
+    const champHtml = champRows.length > 0
+      ? `<div class="lobby-champ-list">${champRows.map((d, idx) => (
+        `<div class="lobby-champ-row${d.isPlayer ? ' is-player' : ''}">
+          <span class="lobby-champ-pos">P${idx + 1}</span>
+          <span class="lobby-champ-code">${d.code}</span>
+          <span class="lobby-champ-name">${d.name}</span>
+          <b class="lobby-champ-pts">${d.points}</b>
+        </div>`
+      )).join('')}</div>`
+      : `<div class="lobby-champ-empty">Finish a Grand Prix to score championship points.</div>`
 
     recordsBody.innerHTML = `
       <div class="lobby-rec-card">
@@ -251,7 +294,22 @@ export function createMainMenu(root, {
           <span>BEST POS: <b>${gp.bestPosition ? `P${gp.bestPosition}` : '--'}</b></span>
           ${lapSummary(gp)}
         </div>
+      </div>
+      <div class="lobby-rec-card">
+        <div class="lobby-rec-head">
+          <span>DRIVER STANDINGS · R${championship.rounds || 0}</span>
+          <button id="menu-champ-reset" class="lobby-champ-reset" type="button">RESET</button>
+        </div>
+        ${champHtml}
       </div>`
+    const resetBtn = recordsBody.querySelector('#menu-champ-reset')
+    if (resetBtn) {
+      resetBtn.addEventListener('click', (e) => {
+        e.stopPropagation()
+        championship = onResetChampionship?.() || createEmptyChampionship()
+        renderRecords()
+      }, { signal })
+    }
   }
 
   function syncUI() {
@@ -278,6 +336,13 @@ export function createMainMenu(root, {
       btn.classList.toggle('is-selected', active)
       btn.setAttribute('aria-pressed', String(active))
     }
+    for (const btn of tyreBtns) {
+      const active = btn.dataset.tyre === selectedTyre
+      btn.classList.toggle('is-selected', active)
+      btn.setAttribute('aria-pressed', String(active))
+    }
+    const tyreSpec = getTyreSpec(selectedTyre)
+    if (tyreLabelEl) tyreLabelEl.textContent = `${tyreSpec.label} · ${tyreSpec.summary}`
 
     const diffDef = getDifficultyDefinition(selectedDifficulty) || getDifficultyDefinition(DEFAULT_DIFFICULTY_ID)
     const modeRec = records[selectedMode] || {}
@@ -302,8 +367,8 @@ export function createMainMenu(root, {
     }
 
     playMetaEl.textContent = isGp
-      ? `${modeDef.label} · ${lapsText} · ${selectedAiCount} AI · ${diffDef.label}`
-      : `${modeDef.label} · ${lapsText}`
+      ? `${modeDef.label} · ${lapsText} · ${selectedAiCount} AI · ${diffDef.label} · ${tyreSpec.label}`
+      : `${modeDef.label} · ${lapsText} · ${tyreSpec.label}`
     modeNavCodeEl.textContent = isGp
       ? `${modeDef.shortLabel} ${selectedLaps}L ${selectedAiCount}AI · ${diffDef.shortLabel}`
       : `${modeDef.shortLabel} · ${selectedLaps}L`
@@ -355,9 +420,18 @@ export function createMainMenu(root, {
     }, { signal })
   }
 
+  for (const btn of tyreBtns) {
+    btn.addEventListener('click', (e) => {
+      e.stopPropagation()
+      selectedTyre = validateTyreId(btn.dataset.tyre)
+      onTyreChange?.(selectedTyre)
+      syncUI()
+    }, { signal })
+  }
+
   playBtn.addEventListener('click', (e) => {
     e.stopPropagation()
-    onPlay?.(selectedMode, selectedLaps, selectedAiCount, selectedDifficulty)
+    onPlay?.(selectedMode, selectedLaps, selectedAiCount, selectedDifficulty, selectedTyre)
   }, { signal })
 
   controlsBtn.addEventListener('click', (e) => {
@@ -394,8 +468,9 @@ export function createMainMenu(root, {
   syncUI()
 
   return {
-    show(nextRecords = null) {
+    show(nextRecords = null, nextChampionship = null) {
       if (nextRecords) records = nextRecords
+      if (nextChampionship) championship = nextChampionship
       activeDrawer = 'mode'
       syncUI()
       overlay.hidden = false
@@ -406,11 +481,12 @@ export function createMainMenu(root, {
     isOpen() {
       return !overlay.hidden
     },
-    setSelection(modeId, lapCount, aiCount = selectedAiCount, difficultyId = selectedDifficulty) {
+    setSelection(modeId, lapCount, aiCount = selectedAiCount, difficultyId = selectedDifficulty, tyreId = selectedTyre) {
       selectedMode = getGameMode(modeId).id
       selectedLaps = validateLapCount(lapCount)
       selectedAiCount = validateAiCount(aiCount)
       selectedDifficulty = validateDifficultyId(difficultyId)
+      selectedTyre = validateTyreId(tyreId)
       syncUI()
     },
     getSelection() {
@@ -419,11 +495,16 @@ export function createMainMenu(root, {
         lapCount: selectedLaps,
         aiCount: selectedAiCount,
         difficultyId: selectedDifficulty,
+        tyreId: selectedTyre,
       }
     },
     updateRecords(nextRecords) {
       records = nextRecords || createEmptyRecords()
       syncUI()
+    },
+    updateChampionship(nextChampionship) {
+      championship = nextChampionship || createEmptyChampionship()
+      if (activeDrawer === 'records') renderRecords()
     },
     updateActiveDevice(source, gamepadConnected = false) {
       let label = String(source || 'keyboard').toUpperCase()

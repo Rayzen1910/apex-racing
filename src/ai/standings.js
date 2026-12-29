@@ -39,6 +39,9 @@ export function createStandingsTracker(circuit, racers) {
     progress: 0,
     finished: false,
     finishTime: Infinity,
+    rawFinishTime: Infinity,
+    penaltySeconds: 0,
+    pointsEarned: 0,
     position: i + 1,
   }))
   const sorted = entries.slice()
@@ -117,7 +120,9 @@ export function createStandingsTracker(circuit, racers) {
       e.checkpointsPassed = st.checkpointsPassed ?? 0
       e.progress = completedLaps * totalLen + s
       e.finished = Boolean(st.finished)
-      e.finishTime = e.finished ? (st.finishTime ?? Infinity) : Infinity
+      e.penaltySeconds = Number(st.penaltySeconds) || 0
+      e.rawFinishTime = e.finished ? (st.rawFinishTime ?? st.finishTime ?? Infinity) : Infinity
+      e.finishTime = e.finished ? (st.finishTime ?? (e.rawFinishTime + e.penaltySeconds)) : Infinity
     }
 
     sorted.sort(compareEntries)
@@ -141,6 +146,9 @@ export function createStandingsTracker(circuit, racers) {
       e.progress = -e.gridIndex
       e.finished = false
       e.finishTime = Infinity
+      e.rawFinishTime = Infinity
+      e.penaltySeconds = 0
+      e.pointsEarned = 0
       e.position = i + 1
       sorted[i] = e
     }

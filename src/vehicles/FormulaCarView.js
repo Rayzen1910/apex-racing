@@ -27,11 +27,29 @@ import {
 } from 'three'
 import { getQualityPreset } from '../effects/qualityTiers.js'
 
-const COMPOUND_HEX = Object.freeze({
+export const COMPOUND_HEX = Object.freeze({
   soft: '#e1062c',
   medium: '#facc15',
   hard: '#f1f5f9',
 })
+
+// Broadcast T-cam color coding: lead car per team = black, second car = bright yellow.
+export const TCAM_HEX = Object.freeze({
+  LEAD: 0x0f172a,
+  SECOND: 0xfacc15,
+})
+
+// Pure helper resolving T-cam color by team car index (0 = lead black, 1+ = second yellow).
+export function resolveTCamColor(liveryOrOptions = null, options = null) {
+  const teamCarIndex = options?.teamCarIndex ?? liveryOrOptions?.teamCarIndex
+  if (teamCarIndex !== undefined && teamCarIndex !== null && Number.isFinite(Number(teamCarIndex))) {
+    return Number(teamCarIndex) >= 1 ? TCAM_HEX.SECOND : TCAM_HEX.LEAD
+  }
+  if (options?.isSecondCar === true || liveryOrOptions?.isSecondCar === true) {
+    return TCAM_HEX.SECOND
+  }
+  return TCAM_HEX.LEAD
+}
 
 // Pure helper for reactive brake light & disc glow intensities (unit-testable).
 export function computeBrakeLightState(brake = 0, speed = 0, brakeGlowEnabled = false, out = null) {
@@ -827,7 +845,7 @@ export function createCarView(scene, cfg, livery = {}, options = {}) {
   }))
   const nutLeftMat = trackMat(new MeshStandardMaterial({ color: 0xe1062c, metalness: 0.65, roughness: 0.32 }))
   const nutRightMat = trackMat(new MeshStandardMaterial({ color: 0x2563eb, metalness: 0.65, roughness: 0.32 }))
-  const tCamAccentMat = trackMat(new MeshStandardMaterial({ color: livery.number % 2 === 0 ? 0xfacc15 : 0x0f172a, roughness: 0.38, metalness: 0.18 }))
+  const tCamAccentMat = trackMat(new MeshStandardMaterial({ color: resolveTCamColor(livery, options), roughness: 0.36, metalness: 0.16 }))
 
   const compoundKey = COMPOUND_HEX[livery.compound] ? livery.compound : 'soft'
   const sidewallTex = shared.compoundTextures[compoundKey] ?? null
@@ -932,7 +950,7 @@ export function createCarView(scene, cfg, livery = {}, options = {}) {
   add(g.airbox, primaryMat, 0, 0, 0)
   add(g.airboxHole, darkIntakeMat, 0, 0.60, -0.135, chassis, { cast: false, receive: false })
   add(g.tCamPylon, carbonMat, 0, 0.77, -0.24)
-  add(g.tCamPod, carbonMat, 0, 0.84, -0.24)
+  add(g.tCamPod, tCamAccentMat, 0, 0.84, -0.24)
   for (const s of [-1, 1]) {
     add(g.tCamCap, tCamAccentMat, s * 0.135, 0.84, -0.24)
   }
@@ -1108,6 +1126,16 @@ export function createCarView(scene, cfg, livery = {}, options = {}) {
       contactShadow.visible = isCarVisible && Boolean(activePreset.contactShadow && !activePreset.shadows)
       for (let i = 0; i < wheels.length; i++) wheels[i].visible = isCarVisible
       syncShadowFlags()
+    },
+    setCompound(nextCompound) {
+      const key = COMPOUND_HEX[nextCompound] ? nextCompound : 'soft'
+      const nextTex = shared.compoundTextures[key] ?? null
+      sidewallMat.map = nextTex
+      sidewallMat.color.set(nextTex ? 0xffffff : COMPOUND_HEX[key])
+      sidewallMat.transparent = Boolean(nextTex)
+      sidewallMat.alphaTest = nextTex ? 0.1 : 0.0
+      sidewallMat.needsUpdate = true
+      return key
     },
     sync(position, quaternion, vehicle, carState = null, fxState = null) {
       chassis.position.copy(position)

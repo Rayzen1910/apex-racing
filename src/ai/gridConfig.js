@@ -163,11 +163,18 @@ export function buildGridSlots(circuit, roster = DEFAULT_GRID_ROSTER) {
   const firstRowBack = 9.0
   const halfRowStep = 5.0
 
+  const teamCounts = new Map()
+
   return roster.map((entry, i) => {
+    const teamKey = String(entry.team || '').trim().toLowerCase()
+    const teamCarIndex = teamKey ? (teamCounts.get(teamKey) ?? 0) : 0
+    if (teamKey) teamCounts.set(teamKey, teamCarIndex + 1)
+
     if (i === 0) {
       return {
         ...entry,
         gridIndex: 0,
+        teamCarIndex,
         x: circuit.start.x,
         z: circuit.start.z,
         yaw: circuit.start.yaw,
@@ -180,6 +187,7 @@ export function buildGridSlots(circuit, roster = DEFAULT_GRID_ROSTER) {
     return {
       ...entry,
       gridIndex: i,
+      teamCarIndex,
       x: p.x + p.nx * side,
       z: p.z + p.nz * side,
       yaw: Math.atan2(p.tx, p.tz),

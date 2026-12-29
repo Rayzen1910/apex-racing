@@ -33,6 +33,7 @@ import { createCircuitView } from './tracks/circuitView.js'
 import { createLapTracker } from './race/lapTracker.js'
 import { createRaceSession, createOffTrackChecker, RACE_PHASES } from './race/raceSession.js'
 import {
+  MODE_IDS,
   DEFAULT_MODE_ID,
   DEFAULT_LAP_COUNT,
   DEFAULT_AI_COUNT,
@@ -50,6 +51,22 @@ import { createTelemetry } from './race/telemetry.js'
 import { createAeroState, resetAeroState, evaluateAeroEffects, applyAeroForce } from './race/aeroEffects.js'
 import { createErsState, resetErsState, stepErsState, applyErsBoost } from './race/ersSystem.js'
 import { createRaceFlagState, resetRaceFlagState, stepRaceFlags } from './race/raceFlags.js'
+import {
+  TYRE_EFFECT_CONFIG,
+  loadTyreCompound,
+  saveTyreCompound,
+  validateTyreId,
+  createTyreState,
+  resetTyreState,
+  stepTyreState,
+  applyTyreGrip,
+  computeTrackOffset,
+} from './race/tyreModel.js'
+import {
+  loadChampionship,
+  awardRacePoints,
+  resetChampionship,
+} from './race/championship.js'
 import { buildGridSlots, DEFAULT_GRID_ROSTER } from './ai/gridConfig.js'
 import { createAiDriver } from './ai/aiDriver.js'
 import { createStandingsTracker } from './ai/standings.js'
@@ -193,6 +210,8 @@ const trackParticles = createTrackParticles(scene, { maxParticles: QUALITY_PRESE
 const skidmarks = createSkidmarks(scene, { maxQuads: 192 })
 const crashFx = createCrashFx(scene, { qualityTier: controlSettings.qualityTier })
 let records = loadRecords()
+let championship = loadChampionship()
+let currentTyre = loadTyreCompound()
 let currentMode = getGameMode(DEFAULT_MODE_ID)
 let currentLaps = DEFAULT_LAP_COUNT
 let currentAiCount = DEFAULT_AI_COUNT
@@ -207,6 +226,7 @@ const raceSession = createRaceSession(circuit.checkpoints, {
   totalLaps: currentLaps,
   modeLabel: currentMode.label,
   positionLabel: activeAiCount > 0 ? `P1/${1 + activeAiCount}` : 'P1/1',
+  trackLimitsEnabled: currentMode.id === MODE_IDS.GRAND_PRIX,
 })
 setBootStage('Spawning cars...')
 const car = createFormulaCar(world)
@@ -214,10 +234,17 @@ const START = [gridSlots[0].x, gridSlots[0].z, gridSlots[0].yaw]
 car.reset(...START)
 syncSunShadowTarget(START[0], START[2])
 raceSession.seed(car.body.position.x, car.body.position.z)
-const view = createCarView(scene, car.cfg, gridSlots[0].livery, { qualityTier: controlSettings.qualityTier })
+const view = createCarView(
+  scene,
+  car.cfg,
+  { ...gridSlots[0].livery, compound: currentTyre },
+  { qualityTier: controlSettings.qualityTier, teamCarIndex: gridSlots[0].teamCarIndex },
+)
 const playerDamage = createDamageState()
 const playerErs = createErsState()
 const playerAero = createAeroState()
+const playerTyre = createTyreState(currentTyre)
+applyTyreGrip(car.vehicle, car.cfg, playerTyre)
 const raceFlagState = createRaceFlagState()
 const playerFx = { dt: 0, overtakeActive: false, harvesting: false, damageStage: CRASH_STAGES.HEALTHY }
 const circuitPts = circuit.points
@@ -285,6 +312,8 @@ const standingStates = gridSlots.map((slot) => ({
   isPlayer: Boolean(slot.isPlayer),
   finished: false,
   finishTime: Infinity,
+  rawFinishTime: Infinity,
+  penaltySeconds: 0,
 }))
 const standingsByAiCount = new Map([[0, null]])
 const activeAiRacersByCount = new Map([[0, []]])
@@ -297,7 +326,12 @@ const ensureAiPool = (count) => {
     const slot = gridSlots[i + 1]
     const aiCar = createFormulaCar(world)
     aiCar.reset(slot.x, slot.z, slot.yaw)
-    const aiView = createCarView(scene, aiCar.cfg, slot.livery, { qualityTier: controlSettings.qualityTier })
+    const aiView = createCarView(
+      scene,
+      aiCar.cfg,
+      slot.livery,
+      { qualityTier: controlSettings.qualityTier, teamCarIndex: slot.teamCarIndex },
+    )
     const aiDriver = createAiDriver(circuit, { ...slot.aiConfig, difficulty: currentDifficulty })
     const aiTracker = createLapTracker(circuit.checkpoints)
     aiTracker.seed(aiCar.body.position.x, aiCar.body.position.z)
@@ -382,7 +416,9 @@ const updateStandings = () => {
   ps.offTrack = Boolean(pState.offTrack)
   ps.exploded = playerDamage.stage === CRASH_STAGES.EXPLODED
   ps.finished = pState.phase === RACE_PHASES.FINISHED
-  ps.finishTime = ps.finished ? pState.totalTime : Infinity
+  ps.penaltySeconds = pState.penaltySeconds || 0
+  ps.rawFinishTime = ps.finished ? pState.totalTime : Infinity
+  ps.finishTime = ps.finished ? (pState.totalTime + ps.penaltySeconds) : Infinity
   for (let i = 0; i < activeAiCount; i++) {
     const ai = aiRacers[i]
     const st = standingStates[i + 1]
@@ -401,7 +437,9 @@ const updateStandings = () => {
     st.offTrack = isOffTrack(st.x, st.z)
     st.exploded = ai.damage.stage === CRASH_STAGES.EXPLODED
     st.finished = ai.finished
-    st.finishTime = ai.finishTime
+    st.penaltySeconds = 0
+    st.rawFinishTime = ai.finished ? ai.finishTime : Infinity
+    st.finishTime = ai.finished ? ai.finishTime : Infinity
   }
   const activeStandings = standingsByAiCount.get(activeAiCount)
   if (!activeStandings) return
@@ -501,6 +539,10 @@ const setActiveAiCount = (count) => {
   }
 }
 
+const resetPlayerTyre = () => {
+  resetTyreState(playerTyre, currentTyre)
+  applyTyreGrip(car.vehicle, car.cfg, playerTyre)
+}
 const resetCarToStart = () => {
   car.reset(...START)
   prev.copy(car.body.position); prevQ.copy(car.body.quaternion)
@@ -590,6 +632,7 @@ const doRestart = () => {
   skidmarks.clear()
   crashFx.clear()
   resetCarToStart()
+  resetPlayerTyre()
   resetErsState(playerErs)
   resetRaceFlagState(raceFlagState)
   resetAiGrid()
@@ -630,6 +673,7 @@ const openMainMenu = () => {
   skidmarks.clear()
   crashFx.clear()
   resetCarToStart()
+  resetPlayerTyre()
   resetErsState(playerErs)
   resetRaceFlagState(raceFlagState)
   setActiveAiCount(0)
@@ -641,9 +685,9 @@ const openMainMenu = () => {
   overlays.setMenuOpen(true)
   rivalMarkers.hideAll()
   minimap.update(null, null, false)
-  mainMenu.show(records)
+  mainMenu.show(records, championship)
 }
-const startMode = (modeId, lapCount, aiCount = currentAiCount, difficultyId = currentDifficulty) => {
+const startMode = (modeId, lapCount, aiCount = currentAiCount, difficultyId = currentDifficulty, tyreId = currentTyre) => {
   closeSettingsIfOpen()
   release()
   cancelIntro(true)
@@ -656,8 +700,11 @@ const startMode = (modeId, lapCount, aiCount = currentAiCount, difficultyId = cu
   currentLaps = validateLapCount(lapCount)
   currentAiCount = validateAiCount(aiCount)
   currentDifficulty = saveDifficulty(difficultyId)
+  currentTyre = saveTyreCompound(tyreId)
+  view.setCompound(currentTyre)
   setActiveAiCount(currentMode.aiCount > 0 ? currentAiCount : 0)
   resetCarToStart()
+  resetPlayerTyre()
   resetErsState(playerErs)
   resetRaceFlagState(raceFlagState)
   resetAiGrid()
@@ -667,6 +714,7 @@ const startMode = (modeId, lapCount, aiCount = currentAiCount, difficultyId = cu
     totalLaps: currentLaps,
     modeLabel: currentMode.label,
     positionLabel: activeAiCount > 0 ? `P1/${1 + activeAiCount}` : 'P1/1',
+    trackLimitsEnabled: currentMode.id === MODE_IDS.GRAND_PRIX,
   })
   raceSession.restart(car.body.position.x, car.body.position.z)
   prevPhase = raceSession.state.phase
@@ -705,10 +753,21 @@ const mainMenu = createMainMenu(document.getElementById('main-menu-root'), {
   initialLaps: currentLaps,
   initialAiCount: currentAiCount,
   initialDifficulty: currentDifficulty,
+  initialTyre: currentTyre,
   initialRecords: records,
+  initialChampionship: championship,
   onPlay: startMode,
   onDifficultyChange(difficultyId) {
     currentDifficulty = saveDifficulty(difficultyId)
+  },
+  onTyreChange(tyreId) {
+    currentTyre = saveTyreCompound(validateTyreId(tyreId))
+    view.setCompound(currentTyre)
+    resetPlayerTyre()
+  },
+  onResetChampionship() {
+    championship = resetChampionship()
+    return championship
   },
   onOpenControls() {
     settingsPanel.open()
@@ -798,6 +857,7 @@ const ersForceScratch = new Vec3()
 const playerEgoScratch = { x: 0, z: 0, fx: 0, fz: 1, speed: 0, steer: 0, yawRate: 0, exploded: false }
 const aiEgoScratch = { x: 0, z: 0, fx: 0, fz: 1, speed: 0, steer: 0, yawRate: 0, exploded: false }
 const ersInScratch = { wantOvertake: false, throttle: 0, brake: 0, speed: 0, racing: false, disabled: false }
+const tyreInScratch = { speed: 0, brake: 0, steer: 0, offTrack: false, offLine: false, circuitLength: circuit.length, racing: false }
 const flagCtxScratch = {
   phase: 'countdown',
   totalTime: 0,
@@ -878,10 +938,24 @@ const stepper = createStepper(FIXED_STEP, (dt) => {
     ersInScratch.disabled = playerDamage.stage === CRASH_STAGES.EXPLODED
     stepErsState(playerErs, ersInScratch, dt)
     applyErsBoost(car.body, playerErs, ersFwdScratch, ersForceScratch)
+    const trackOffset = computeTrackOffset(circuit, car.body.position.x, car.body.position.z)
+    tyreInScratch.speed = car.state.speed
+    tyreInScratch.brake = car.state.brake
+    tyreInScratch.steer = car.state.steer
+    tyreInScratch.offTrack = trackOffset > circuit.kerbOffset
+    tyreInScratch.offLine = trackOffset > circuit.halfWidth * TYRE_EFFECT_CONFIG.offLineRatio
+    tyreInScratch.circuitLength = circuit.length
+    tyreInScratch.racing = true
+    stepTyreState(playerTyre, tyreInScratch, dt)
+    applyTyreGrip(car.vehicle, car.cfg, playerTyre)
+    if (playerTyre.vibration > 0.01) chase.addShake(playerTyre.vibration)
   } else {
     resetAeroState(playerAero)
     ersInScratch.racing = false
     stepErsState(playerErs, ersInScratch, dt)
+    tyreInScratch.racing = false
+    stepTyreState(playerTyre, tyreInScratch, dt)
+    applyTyreGrip(car.vehicle, car.cfg, playerTyre)
   }
   if (activeAiCount > 0) {
     const rivalLists = aiRivalListsByCount.get(activeAiCount)
@@ -1026,6 +1100,8 @@ startLoop(renderer, (dt) => {
   if (!inMenu && !broadcastIntro.active && phase === RACE_PHASES.RUNNING && input.reset) {
     crashFx.clear()
     resetCarToStart()
+    playerTyre.lockupTimer = 0
+    playerTyre.vibration = 0
     raceSession.resetCurrentLap(car.body.position.x, car.body.position.z)
   }
   if (!inMenu && phase !== RACE_PHASES.PAUSED) {
@@ -1039,10 +1115,20 @@ startLoop(renderer, (dt) => {
       if (prevPhase !== RACE_PHASES.FINISHED && raceSession.state.phase === RACE_PHASES.FINISHED) {
         release()
         engineAudio.playFinishCue()
+        const penSec = raceSession.state.penaltySeconds || 0
+        if (activeAiCount > 0 && raceSession.state.standings) {
+          const { awardedById, championship: nextChamp } = awardRacePoints(raceSession.state.standings)
+          championship = nextChamp
+          for (let i = 0; i < raceSession.state.standings.length; i++) {
+            const row = raceSession.state.standings[i]
+            row.pointsEarned = awardedById[row.id] ?? 0
+          }
+          mainMenu.updateChampionship(championship)
+        }
         const playerStanding = raceSession.state.standings?.find((r) => r.isPlayer)
         const saved = recordSessionResult(currentMode.id, {
           lapCount: currentLaps,
-          totalTime: raceSession.state.totalTime,
+          totalTime: raceSession.state.totalTime + penSec,
           bestLapTime: raceSession.state.bestLapTime,
           validLaps: raceSession.state.validLaps,
           position: playerStanding?.position ?? 1,
@@ -1110,7 +1196,7 @@ startLoop(renderer, (dt) => {
   circuitView.updateStartLights(inMenu || introActiveNow ? null : raceSession.state)
   const activeRaceView = !inMenu && !introActiveNow && phase !== RACE_PHASES.PAUSED && phase !== RACE_PHASES.FINISHED
   const showFlagBanner = !inMenu && !introActiveNow && phase !== RACE_PHASES.PAUSED
-  hud.update(car.state, controls.last, raceSession.state, car.cfg.maxRpm, audioTickOpts.active ? playerDamage : null, playerErs, audioTickOpts.active ? playerAero : null)
+  hud.update(car.state, controls.last, raceSession.state, car.cfg.maxRpm, audioTickOpts.active ? playerDamage : null, playerErs, audioTickOpts.active ? playerAero : null, playerTyre)
   overlays.update(raceSession.state, introActiveNow, showFlagBanner ? raceFlagState : null)
   settingsPanel.updateActiveDevice(controls.last, gamepad.connected)
   if (inMenu) mainMenu.updateActiveDevice(controls.last, gamepad.connected)
