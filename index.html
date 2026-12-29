@@ -159,6 +159,25 @@ input[type=range]::-moz-range-thumb{width:10px;height:14px;background:var(--text
 #flag-banner.flag-black-orange #flag-chip{background:var(--amber);color:var(--bg-carbon)}
 #flag-banner.flag-checkered{border-left-color:var(--text-primary)}
 #flag-banner.flag-checkered #flag-chip{background:var(--text-primary);color:var(--bg-carbon)}
+#flag-banner.flag-vsc{border-left-color:var(--amber);animation:damage-pulse 760ms ease-in-out infinite}
+#flag-banner.flag-vsc #flag-chip{background:var(--amber);color:var(--bg-carbon)}
+#flag-banner.flag-sc,#flag-banner.flag-sc-in{border-left-color:#FACC15}
+#flag-banner.flag-sc #flag-chip,#flag-banner.flag-sc-in #flag-chip{background:#FACC15;color:var(--bg-carbon)}
+#flag-banner.flag-sc-in{animation:damage-pulse 520ms ease-in-out infinite}
+#flag-banner.flag-red{border-left-color:var(--crimson);background:rgba(42,18,25,.95)}
+#flag-banner.flag-red #flag-chip{background:var(--crimson);color:#fff}
+#impact-toast,#stewards-toast{position:fixed;left:50%;transform:translateX(-50%);z-index:19;pointer-events:none;padding:4px 11px;border-radius:var(--radius);border:1px solid var(--hairline);border-left:3px solid var(--amber);background:rgba(14,17,22,.92);color:var(--text-primary);font:700 10px/1.1 var(--font-mono);letter-spacing:.08em;text-transform:uppercase;white-space:nowrap;font-variant-numeric:tabular-nums}
+#impact-toast{top:calc(74px + env(safe-area-inset-top));border-left-color:var(--amber);color:var(--amber-text)}
+#impact-toast.is-medical{border-color:var(--crimson);border-left-color:var(--crimson);background:rgba(42,18,25,.95);color:#FFB3BE;animation:damage-pulse 560ms ease-in-out infinite}
+#stewards-toast{top:calc(102px + env(safe-area-inset-top));border-left-color:var(--amber);background:rgba(47,21,0,.92);color:var(--amber-text)}
+#stewards-toast.is-penalty{border-color:var(--crimson);border-left-color:var(--crimson);background:rgba(42,18,25,.95);color:#FFB3BE}
+#impact-toast[hidden],#stewards-toast[hidden],#red-flag-overlay[hidden]{display:none}
+#red-flag-overlay{position:fixed;inset:0;z-index:26;display:flex;align-items:center;justify-content:center;padding:16px;background:rgba(14,17,22,.56);cursor:pointer;touch-action:manipulation}
+.red-flag-card{display:flex;flex-direction:column;align-items:center;gap:8px;padding:20px 30px;background:rgba(14,17,22,.94);border:1px solid var(--crimson);border-top:4px solid var(--crimson);border-radius:var(--radius);text-align:center;min-width:min(320px,88vw);animation:modal-enter var(--ease-modal)}
+.red-flag-chip{padding:3px 10px;border-radius:var(--radius-sm);background:var(--crimson);color:#fff;font:800 11px/1 var(--font-mono);letter-spacing:.12em}
+.red-flag-card h2{margin:0;font:800 28px/1 var(--font-display);letter-spacing:.06em;color:var(--text-primary)}
+.red-flag-card p{margin:0;font:500 11px/1.3 var(--font-mono);color:var(--text-muted)}
+.red-flag-skip{font:600 9px/1 var(--font-mono);letter-spacing:.1em;color:var(--amber-text);margin-top:4px}
 #damage-pill{position:fixed;left:50%;top:calc(46px + env(safe-area-inset-top));transform:translateX(-50%);z-index:19;pointer-events:none;padding:5px 12px;border-radius:var(--radius);border:1px solid var(--crimson);background:rgba(42,18,25,.92);color:#FFB3BE;font:700 11px/1 var(--font-mono);letter-spacing:.1em;text-transform:uppercase;font-variant-numeric:tabular-nums;white-space:nowrap;animation:damage-pulse 720ms ease-in-out infinite}
 #damage-pill.is-fire{border-color:var(--amber);background:rgba(47,21,0,.92);color:var(--amber-text)}
 #damage-pill.is-exploded{border-color:var(--crimson);background:rgba(225,6,44,.92);color:#fff;animation:none}
@@ -298,6 +317,11 @@ body.touch #settings-panel{max-height:calc(100dvh - 112px - env(safe-area-inset-
 .tt-flag.flag-blue{background:#38BDF8;color:var(--bg-carbon)}
 .tt-flag.flag-black-orange{background:var(--amber);color:var(--bg-carbon)}
 .tt-flag.flag-checkered{background:var(--text-primary);color:var(--bg-carbon)}
+.tt-flag.flag-vsc{background:var(--amber);color:var(--bg-carbon)}
+.tt-flag.flag-sc,.tt-flag.flag-sc-in{background:#FACC15;color:var(--bg-carbon)}
+.tt-flag.flag-red{background:var(--crimson);color:#fff}
+.tt-row.is-dnf{opacity:.52}
+.tt-row.is-dnf .tt-num{background:var(--bg-elevated)!important;color:var(--text-muted)!important;font-size:8px}
 .tt-lap{font:600 10px/1.1 var(--font-mono);letter-spacing:.06em;color:var(--text-muted)}
 .tt-list{position:relative;width:100%;overflow:hidden}
 .tt-row{position:absolute;left:0;right:0;top:0;height:var(--tt-row-h);display:grid;grid-template-columns:20px 1fr auto;align-items:center;gap:5px;padding:0 6px 0 7px;border-bottom:1px solid rgba(42,50,62,.55);border-left:3px solid transparent;transform:translateY(0);transition:transform 280ms cubic-bezier(0.22,1,0.36,1);will-change:transform}
@@ -344,6 +368,7 @@ body.gp-timing-active #debug{left:156px}
 .results-table .res-pen{color:var(--amber-text);font-weight:700}
 .results-table .res-pts{color:var(--green-text);font-weight:700}
 .results-table .res-pts-zero{color:var(--text-muted)}
+.results-table .res-dnf{color:var(--text-muted);font-weight:700;letter-spacing:.06em}
 .race-subhead{font:700 14px/1 var(--font-display);letter-spacing:.08em;text-transform:uppercase;color:var(--text-primary);margin:14px 0 6px}
 
 /* Same-lap rival distance markers */
@@ -364,7 +389,7 @@ body.touch #minimap-root{right:8px;top:calc(94px + env(safe-area-inset-top))}
 @media (max-height:480px) and (pointer:fine){#minimap-root{top:calc(88px + env(safe-area-inset-top))}}
 
 /* Main Menu Overlay — MLBB-Style Pitwall Telemetry Lobby */
-body.in-menu #hud,body.in-menu #debug,body.in-menu #help,body.in-menu #touch,body.in-menu #minimap-root,body.in-menu #minimap,body.in-menu #rival-markers-root,body.in-menu #rival-markers,body.in-menu #timing-tower-root,body.in-menu #timing-tower,body.in-menu #intro-overlay,body.in-menu #damage-pill,body.in-menu #flag-banner,body.in-menu #track-limits-toast{display:none!important}
+body.in-menu #hud,body.in-menu #debug,body.in-menu #help,body.in-menu #touch,body.in-menu #minimap-root,body.in-menu #minimap,body.in-menu #rival-markers-root,body.in-menu #rival-markers,body.in-menu #timing-tower-root,body.in-menu #timing-tower,body.in-menu #intro-overlay,body.in-menu #damage-pill,body.in-menu #flag-banner,body.in-menu #track-limits-toast,body.in-menu #impact-toast,body.in-menu #stewards-toast,body.in-menu #red-flag-overlay{display:none!important}
 body.in-menu #settings{top:calc(8px + env(safe-area-inset-top));right:20px;bottom:auto}
 body.in-menu #settings-panel{max-height:calc(100dvh - 64px - env(safe-area-inset-top) - env(safe-area-inset-bottom))}
 body.in-menu.touch #settings{top:calc(5px + env(safe-area-inset-top));right:10px}

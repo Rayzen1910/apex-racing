@@ -1140,6 +1140,20 @@ export function createCarView(scene, cfg, livery = {}, options = {}) {
     roughness: 0.45,
     metalness: 0.3,
   }))
+  const medicalLedMat = trackMat(new MeshStandardMaterial({
+    color: 0x0b2e1e,
+    emissive: 0x16c784,
+    emissiveIntensity: 2.2,
+    roughness: 0.25,
+    metalness: 0.1,
+  }))
+  const medicalLedGeo = new SphereGeometry(0.046, 10, 8)
+  const medicalLedMesh = new Mesh(medicalLedGeo, medicalLedMat)
+  medicalLedMesh.position.set(0, 0.72, -0.18)
+  medicalLedMesh.castShadow = false
+  medicalLedMesh.receiveShadow = false
+  let lastMedDanger = false
+  let medBlinkPhase = 0
 
   const clearcoatMats = [primaryMat, accentMat, helmetMat, visorMat, glassMat]
   const envMats = [
@@ -1169,6 +1183,7 @@ export function createCarView(scene, cfg, livery = {}, options = {}) {
   chassis.add(bodyVisual)
   const bodyRoot = new Group()
   bodyVisual.add(bodyRoot)
+  bodyVisual.add(medicalLedMesh)
 
   let bodyShadowCasters = []
   let bodyShadowReceivers = []
@@ -1259,6 +1274,7 @@ export function createCarView(scene, cfg, livery = {}, options = {}) {
     isFormulaArmsVisible = nextType === BODY_TYPES.FORMULA
 
     if (nextType === BODY_TYPES.FORMULA) {
+      medicalLedMesh.position.set(0, 0.72, -0.18)
       const add = addBody
       const stripes = []
       const duals = []
@@ -1358,6 +1374,7 @@ export function createCarView(scene, cfg, livery = {}, options = {}) {
       activeStripes = stripes
       activeDualTones = duals
     } else {
+      medicalLedMesh.position.set(0, nextType === BODY_TYPES.MUSCLE_COUPE ? 0.84 : (nextType === BODY_TYPES.HYPER_EV ? 0.67 : 0.76), -0.34)
       const geoEntry = acquireBodyGeos(nextType, createLoftedGeometry)
       acquiredBodyGeoType = nextType
       const built = buildNonFormulaBody({
@@ -1652,6 +1669,21 @@ export function createCarView(scene, cfg, livery = {}, options = {}) {
         }
         syncScorchTint()
         syncGhostOpacity()
+        const medDanger = Boolean(fxState.medicalAlert) || damageStage === 'fire' || damageStage === 'exploded'
+        if (medDanger) {
+          medBlinkPhase += dt * 7.0
+          if (!lastMedDanger) {
+            lastMedDanger = true
+            medicalLedMat.emissive.setHex(0xe1062c)
+            medicalLedMat.color.setHex(0x3a0b12)
+          }
+          medicalLedMat.emissiveIntensity = (Math.floor(medBlinkPhase) % 2 === 0) ? 4.4 : 0.35
+        } else if (lastMedDanger) {
+          lastMedDanger = false
+          medicalLedMat.emissive.setHex(0x16c784)
+          medicalLedMat.color.setHex(0x0b2e1e)
+          medicalLedMat.emissiveIntensity = 2.2
+        }
       }
       if (carState) {
         computeBrakeLightState(carState.brake, carState.speed, activePreset.brakeGlow, brakeScratch)
@@ -1713,6 +1745,7 @@ export function createCarView(scene, cfg, livery = {}, options = {}) {
     },
     dispose() {
       clearBodyRoot()
+      medicalLedGeo.dispose()
       scene.remove(detachedMesh)
       scene.remove(chassis)
       scene.remove(contactShadow)

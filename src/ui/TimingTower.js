@@ -113,6 +113,7 @@ export function createTimingTower(root, { maxRows = TIMING_MAX_ROWS } = {}) {
       number: -1,
       color: '',
       isPlayer: false,
+      dnf: false,
       flashState: '',
       flashClearAt: 0,
     })
@@ -242,7 +243,8 @@ export function createTimingTower(root, { maxRows = TIMING_MAX_ROWS } = {}) {
       slot.number = -1
       slot.color = ''
       slot.isPlayer = false
-      slot.el.classList.remove('is-player', 'flash-gain', 'flash-drop')
+      slot.dnf = false
+      slot.el.classList.remove('is-player', 'is-dnf', 'flash-gain', 'flash-drop')
       slot.flashState = ''
       slot.flashClearAt = 0
       slot.el.hidden = true
@@ -255,7 +257,7 @@ export function createTimingTower(root, { maxRows = TIMING_MAX_ROWS } = {}) {
   return {
     resize,
     reset,
-    update(standings, raceState, visible = false, flagState = null) {
+    update(standings, raceState, visible = false, flagState = null, rcOverlay = null) {
       const shouldShow = Boolean(visible && Array.isArray(standings) && standings.length > 1)
       if (!shouldShow) {
         setVisible(false)
@@ -263,14 +265,17 @@ export function createTimingTower(root, { maxRows = TIMING_MAX_ROWS } = {}) {
       }
       setVisible(true)
 
-      const showFlag = Boolean(flagState && flagState.chip && flagState.flag && flagState.flag !== 'NONE')
-      const flagKey = showFlag ? `${flagState.chip}|${flagState.tone}` : ''
+      const hasRcChip = Boolean(rcOverlay && rcOverlay.bannerChip && rcOverlay.bannerTone && rcOverlay.bannerTone !== 'none' && rcOverlay.bannerTone !== 'green')
+      const showFlag = hasRcChip || Boolean(flagState && flagState.chip && flagState.flag && flagState.flag !== 'NONE')
+      const chipText = hasRcChip ? rcOverlay.bannerChip : (flagState?.chip || '')
+      const chipTone = hasRcChip ? rcOverlay.bannerTone : (flagState?.tone || 'none')
+      const flagKey = showFlag ? `${chipText}|${chipTone}` : ''
       if (flagEl && flagKey !== lastFlagKey) {
         lastFlagKey = flagKey
         flagEl.hidden = !showFlag
         if (showFlag) {
-          flagEl.textContent = flagState.chip
-          flagEl.className = `tt-flag flag-${flagState.tone || 'none'}`
+          flagEl.textContent = chipText
+          flagEl.className = `tt-flag flag-${chipTone}`
         }
       }
 
@@ -322,17 +327,23 @@ export function createTimingTower(root, { maxRows = TIMING_MAX_ROWS } = {}) {
           slot.codeEl.textContent = code
         }
 
-        const number = entry.number ?? pos
+        const isDnf = Boolean(entry.dnf)
+        if (slot.dnf !== isDnf) {
+          slot.dnf = isDnf
+          slot.el.classList.toggle('is-dnf', isDnf)
+        }
+
+        const number = isDnf ? 'DNF' : (entry.number ?? pos)
         if (slot.number !== number) {
           slot.number = number
           slot.numEl.textContent = String(number)
         }
 
-        const color = entry.color || '#E1062C'
+        const color = isDnf ? '#202733' : (entry.color || '#E1062C')
         if (slot.color !== color) {
           slot.color = color
           slot.numEl.style.backgroundColor = color
-          slot.numEl.style.color = getContrastTextColor(color)
+          slot.numEl.style.color = isDnf ? '#9AA4B2' : getContrastTextColor(color)
         }
 
         const isPlayer = Boolean(entry.isPlayer)

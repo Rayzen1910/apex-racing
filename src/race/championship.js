@@ -92,7 +92,7 @@ export function awardRacePoints(standings, storage = getDefaultStorage()) {
     const row = standings[i]
     if (!row || !row.id) continue
     const pos = Number.isInteger(row.position) ? row.position : i + 1
-    const pts = getPointsForPosition(pos)
+    const pts = row.dnf ? 0 : getPointsForPosition(pos)
     awardedById[row.id] = pts
 
     const prev = championship.drivers[row.id]

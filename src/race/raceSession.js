@@ -84,10 +84,11 @@ export function createRaceSession(checkpoints, options = {}) {
 
   function syncTrackLimits() {
     state.trackLimitsViolations = trackLimits.violations
-    state.penaltySeconds = trackLimits.penaltySeconds
+    state.penaltySeconds = trackLimits.penaltySeconds + stewardsPenalty
     state.trackLimitsToast = trackLimits.toastText
     state.trackLimitsTone = trackLimits.toastTone
   }
+  let stewardsPenalty = 0
 
   function syncFromTracker() {
     state.currentLapTime = tracker.state.currentLapTime
@@ -183,9 +184,32 @@ export function createRaceSession(checkpoints, options = {}) {
       }
     },
     // Full restart: returns to countdown with clean timers, checkpoints, and results.
+    addPenalty(seconds) {
+      const add = Math.max(0, Number(seconds) || 0)
+      if (add <= 0) return state.penaltySeconds
+      stewardsPenalty += add
+      syncTrackLimits()
+      return state.penaltySeconds
+    },
+    triggerStandingRestart() {
+      state.countdownRemaining = cfg.countdownSeconds
+      if (cfg.countdownSeconds > 0) {
+        state.phase = RACE_PHASES.COUNTDOWN
+        state.resumePhase = RACE_PHASES.COUNTDOWN
+        state.goFlashRemaining = 0
+        state.isDrivingAllowed = false
+      } else {
+        state.phase = RACE_PHASES.RUNNING
+        state.resumePhase = RACE_PHASES.RUNNING
+        state.goFlashRemaining = cfg.goFlashSeconds
+        state.isDrivingAllowed = true
+      }
+      updateCountdownDisplay()
+    },
     restart(x = null, z = null) {
       tracker.reset(true)
       resetTrackLimitsState(trackLimits)
+      stewardsPenalty = 0
       syncTrackLimits()
       state.completedLaps.length = 0
       state.totalTime = 0

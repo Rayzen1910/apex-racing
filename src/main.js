@@ -35,6 +35,7 @@ import {
   getCarSpec,
 } from './vehicles/carCatalog.js'
 import { createCarView } from './vehicles/FormulaCarView.js'
+import { createSafetyCarView } from './vehicles/SafetyCarView.js'
 import { createCircuitData } from './tracks/circuitData.js'
 import { createCircuitPhysics } from './tracks/circuitPhysics.js'
 import { createCircuitView } from './tracks/circuitView.js'
@@ -59,6 +60,17 @@ import { createTelemetry } from './race/telemetry.js'
 import { createAeroState, resetAeroState, evaluateAeroEffects, applyAeroForce } from './race/aeroEffects.js'
 import { createErsState, resetErsState, stepErsState, applyErsBoost } from './race/ersSystem.js'
 import { createRaceFlagState, resetRaceFlagState, stepRaceFlags } from './race/raceFlags.js'
+import {
+  RC_MODES,
+  createRaceControlState,
+  resetRaceControlState,
+  stepRaceControl,
+  skipRedFlag,
+  recordImpactForRaceControl,
+  recordExplosionEvent,
+  noteStewardsIncident,
+  getOverlayState,
+} from './race/raceControl.js'
 import {
   TYRE_EFFECT_CONFIG,
   loadTyreCompound,
@@ -263,7 +275,10 @@ const playerAero = createAeroState()
 const playerTyre = createTyreState(currentTyre)
 applyTyreGrip(car.vehicle, car.cfg, playerTyre)
 const raceFlagState = createRaceFlagState()
-const playerFx = { dt: 0, overtakeActive: false, harvesting: false, damageStage: CRASH_STAGES.HEALTHY }
+const raceControl = createRaceControlState()
+const rcOverlayScratch = getOverlayState(raceControl)
+const safetyCar = createSafetyCarView(scene, circuit)
+const playerFx = { dt: 0, overtakeActive: false, harvesting: false, damageStage: CRASH_STAGES.HEALTHY, medicalAlert: false }
 const circuitPts = circuit.points
 const getNearestCircuitRecovery = (px, pz) => {
   let best = 0
@@ -334,6 +349,7 @@ const standingStates = gridSlots.map((slot) => ({
   damageStage: CRASH_STAGES.HEALTHY,
   offTrack: false,
   exploded: false,
+  dnf: false,
   isPlayer: Boolean(slot.isPlayer),
   finished: false,
   finishTime: Infinity,
@@ -370,8 +386,11 @@ const ensureAiPool = (count) => {
       damage: aiDamage,
       aero: createAeroState(),
       ers: createErsState(),
-      fx: { dt: 0, overtakeActive: false, harvesting: false, damageStage: CRASH_STAGES.HEALTHY },
+      fx: { dt: 0, overtakeActive: false, harvesting: false, damageStage: CRASH_STAGES.HEALTHY, medicalAlert: false },
       inWorld: true,
+      dnf: false,
+      dnfHideTimer: 0,
+      removePending: false,
       prev: aiCar.body.position.clone(),
       prevQ: aiCar.body.quaternion.clone(),
       pos: aiCar.body.position.clone(),
@@ -390,6 +409,11 @@ const ensureAiPool = (count) => {
       crashFx.emitImpact(impactX, impactY, impactZ, impactNx, impactNy, impactNz, hit.impactKind, Math.min(1, impactSpeed / 26))
       aiView.triggerImpact(Math.min(1, impactSpeed / 20), impactLocalSide, impactLocalDirZ)
       if (hit.exploded) {
+        racer.dnf = true
+        racer.dnfHideTimer = 3.5
+        racer.removePending = true
+        racer.fx.medicalAlert = true
+        recordExplosionEvent(raceControl, raceSession.state.totalTime)
         aiView.triggerExplosion()
         engineAudio.playExplosion?.(0.55)
       }
@@ -462,6 +486,7 @@ const updateStandings = () => {
   ps.damageStage = playerDamage.stage
   ps.offTrack = Boolean(pState.offTrack)
   ps.exploded = playerDamage.stage === CRASH_STAGES.EXPLODED
+  ps.dnf = false
   ps.finished = pState.phase === RACE_PHASES.FINISHED
   ps.penaltySeconds = pState.penaltySeconds || 0
   ps.rawFinishTime = ps.finished ? pState.totalTime : Infinity
@@ -483,7 +508,8 @@ const updateStandings = () => {
     st.damageStage = ai.damage.stage
     st.offTrack = isOffTrack(st.x, st.z)
     st.exploded = ai.damage.stage === CRASH_STAGES.EXPLODED
-    st.finished = ai.finished
+    st.dnf = Boolean(ai.dnf)
+    st.finished = !ai.dnf && ai.finished
     st.penaltySeconds = 0
     st.rawFinishTime = ai.finished ? ai.finishTime : Infinity
     st.finishTime = ai.finished ? ai.finishTime : Infinity
@@ -595,13 +621,24 @@ const resetCarToStart = () => {
   prev.copy(car.body.position); prevQ.copy(car.body.quaternion)
   resetDamageState(playerDamage)
   view.resetDamageVisuals()
+  raceControl.medicalLedAlert = false
   resetAeroState(playerAero)
   chase.snap()
 }
-const resetAiGrid = () => {
+const resetAiGrid = (preserveDnf = false) => {
   for (let i = 0; i < activeAiCount; i++) {
     const ai = aiRacers[i]
+    if (preserveDnf && ai.dnf) continue
     const s = ai.slot
+    ai.dnf = false
+    ai.dnfHideTimer = 0
+    ai.removePending = false
+    ai.fx.medicalAlert = false
+    if (!ai.inWorld) {
+      ai.car.vehicle.addToWorld(world)
+      ai.inWorld = true
+    }
+    ai.view.setVisible(true)
     ai.car.reset(s.x, s.z, s.yaw)
     ai.prev.copy(ai.car.body.position)
     ai.prevQ.copy(ai.car.body.quaternion)
@@ -684,7 +721,9 @@ const doRestart = () => {
   resetPlayerTyre()
   resetErsState(playerErs)
   resetRaceFlagState(raceFlagState)
-  resetAiGrid()
+  resetRaceControlState(raceControl)
+  safetyCar.update(false, 0, false, 0)
+  resetAiGrid(false)
   standingsByAiCount.get(activeAiCount)?.reset()
   timingTower.reset()
   raceSession.restart(car.body.position.x, car.body.position.z)
@@ -726,6 +765,8 @@ const openMainMenu = () => {
   resetPlayerTyre()
   resetErsState(playerErs)
   resetRaceFlagState(raceFlagState)
+  resetRaceControlState(raceControl)
+  safetyCar.update(false, 0, false, 0)
   setActiveAiCount(0)
   timingTower.reset()
   timingTower.update(null, null, false, null)
@@ -757,7 +798,9 @@ const startMode = (modeId, lapCount, aiCount = currentAiCount, difficultyId = cu
   resetPlayerTyre()
   resetErsState(playerErs)
   resetRaceFlagState(raceFlagState)
-  resetAiGrid()
+  resetRaceControlState(raceControl)
+  safetyCar.update(false, 0, false, 0)
+  resetAiGrid(false)
   standingsByAiCount.get(activeAiCount)?.reset()
   timingTower.reset()
   raceSession.configure({
@@ -796,6 +839,7 @@ const overlays = createRaceOverlays(document.getElementById('overlays'), {
   },
   onMainMenu: openMainMenu,
   onSkipIntro: skipIntro,
+  onSkipRedFlag: () => skipRedFlag(raceControl),
 })
 document.body.classList.toggle('in-menu', inMenu)
 overlays.setMenuOpen(inMenu)
@@ -875,6 +919,7 @@ const dispose = () => {
   sunGlare.dispose()
   skyDome.dispose()
   circuitView.dispose()
+  safetyCar.dispose()
   view.dispose()
   timingTower.destroy()
   rivalMarkers.destroy()
@@ -886,6 +931,12 @@ window.dispose = dispose
 addEventListener('beforeunload', dispose)
 const onGlobalKeydown = (e) => {
   if (e.repeat || e.ctrlKey || e.metaKey) return
+  if (!inMenu && raceControl.mode === RC_MODES.RED_FLAG && (e.code === 'Space' || e.code === 'Enter')) {
+    e.preventDefault()
+    e.stopPropagation()
+    skipRedFlag(raceControl)
+    return
+  }
   if (!inMenu && broadcastIntro.active && (e.code === 'Space' || e.code === 'Enter')) {
     e.preventDefault()
     e.stopPropagation()
@@ -942,11 +993,31 @@ car.body.addEventListener('collide', (e) => {
   const impactSpeed = Math.abs(Number(rawVel) || 0)
   const intensity = engineAudio.playCollision(impactSpeed)
   const hit = applyCollisionDamage(playerDamage, impactSpeed)
-  if (hit.applied) {
+  if (impactSpeed > 0.5) {
     readContactInfo(car.body, e)
+    recordImpactForRaceControl(raceControl, impactSpeed)
+    const otherBody = e?.contact?.bi === car.body ? e?.contact?.bj : e?.contact?.bi
+    if (activeAiCount > 0 && otherBody) {
+      let hitAi = false
+      for (let i = 0; i < activeAiCount; i++) {
+        if (aiRacers[i].car.body === otherBody) { hitAi = true; break }
+      }
+      if (hitAi) {
+        noteStewardsIncident(raceControl.stewards, {
+          isGrandPrix: true,
+          racing: true,
+          closingSpeed: impactSpeed,
+          playerBehind: impactLocalDirZ > 0,
+          sideSlam: Math.abs(impactLocalSide) > 0.35,
+        })
+      }
+    }
+  }
+  if (hit.applied) {
     crashFx.emitImpact(impactX, impactY, impactZ, impactNx, impactNy, impactNz, hit.impactKind, Math.min(1, impactSpeed / 26))
     view.triggerImpact(Math.min(1, impactSpeed / 20), impactLocalSide, impactLocalDirZ)
     if (hit.exploded) {
+      recordExplosionEvent(raceControl, raceSession.state.totalTime)
       view.triggerExplosion()
       chase.triggerCrashCam(1.85)
       overlays.triggerHitFlash(1.0)
@@ -968,6 +1039,7 @@ const stepper = createStepper(FIXED_STEP, (dt) => {
     const rec = getNearestCircuitRecovery(car.body.position.x, car.body.position.z)
     car.reset(rec.x, rec.z, rec.yaw)
     prev.copy(car.body.position); prevQ.copy(car.body.quaternion)
+    raceControl.medicalLedAlert = false
     view.triggerRecoveryGhost(1.2)
     chase.snap()
     crashFx.clear()
@@ -1022,6 +1094,18 @@ const stepper = createStepper(FIXED_STEP, (dt) => {
     const rivalLists = aiRivalListsByCount.get(activeAiCount)
     for (let i = 0; i < activeAiCount; i++) {
       const ai = aiRacers[i]
+      if (ai.removePending && ai.inWorld) {
+        ai.car.vehicle.removeFromWorld(world)
+        ai.inWorld = false
+        ai.removePending = false
+      }
+      if (ai.dnf) {
+        if (ai.dnfHideTimer > 0) {
+          ai.dnfHideTimer = Math.max(0, ai.dnfHideTimer - dt)
+          if (ai.dnfHideTimer <= 0) ai.view.setVisible(false)
+        }
+        continue
+      }
       ai.prev.copy(ai.car.body.position)
       ai.prevQ.copy(ai.car.body.quaternion)
       if (isRunning && stepDamageState(ai.damage, dt)) {
@@ -1029,6 +1113,7 @@ const stepper = createStepper(FIXED_STEP, (dt) => {
         ai.car.reset(rec.x, rec.z, rec.yaw)
         ai.prev.copy(ai.car.body.position)
         ai.prevQ.copy(ai.car.body.quaternion)
+        ai.fx.medicalAlert = false
         ai.view.triggerRecoveryGhost(1.2)
         ai.tracker.seed(ai.car.body.position.x, ai.car.body.position.z)
       }
@@ -1050,6 +1135,17 @@ const stepper = createStepper(FIXED_STEP, (dt) => {
             ai.prevQ.copy(ai.car.body.quaternion)
             ai.tracker.seed(ai.car.body.position.x, ai.car.body.position.z)
             aiInput = GATED_AI_INPUT
+          } else if (raceControl.aiPaceMult < 0.99) {
+            const capSpeed = 68 * raceControl.aiPaceMult
+            if (raceControl.aiPaceMult <= 0.01) {
+              aiInput.throttle = 0
+              aiInput.brake = 0.85
+            } else if (ai.car.state.speed > capSpeed) {
+              aiInput.throttle = 0
+              aiInput.brake = Math.max(aiInput.brake, 0.35)
+            } else {
+              aiInput.throttle *= raceControl.aiPaceMult
+            }
           }
         }
       }
@@ -1087,7 +1183,7 @@ const stepper = createStepper(FIXED_STEP, (dt) => {
     if (activeAiCount > 0) {
       for (let i = 0; i < activeAiCount; i++) {
         const ai = aiRacers[i]
-        if (!ai.finished) {
+        if (!ai.finished && !ai.dnf) {
           const tState = ai.tracker.step(ai.car.body.position.x, ai.car.body.position.z, dt)
           if (tState.lapJustCompleted && tState.lap - 1 >= raceSession.state.totalLaps) {
             ai.finished = true
@@ -1123,7 +1219,21 @@ const stepper = createStepper(FIXED_STEP, (dt) => {
   flagCtxScratch.playerFx = standingStates[0].fx
   flagCtxScratch.playerFz = standingStates[0].fz
   flagCtxScratch.rivals = activeStandingsList
+  flagCtxScratch.isGrandPrix = activeAiCount > 0
   stepRaceFlags(flagCtxScratch, raceFlagState, dt)
+  stepRaceControl(raceControl, flagCtxScratch, dt)
+  if (raceControl.stewards.pendingPenalty > 0) {
+    raceSession.addPenalty(raceControl.stewards.pendingPenalty)
+  }
+  if (raceControl.redFlagRestartPending) {
+    release()
+    crashFx.clear()
+    resetCarToStart()
+    resetAiGrid(true)
+    raceSession.triggerStandingRestart()
+    prevPhase = raceSession.state.phase
+  }
+  getOverlayState(raceControl, rcOverlayScratch)
 })
 
 const onResize = () => {
@@ -1206,6 +1316,7 @@ startLoop(renderer, (dt) => {
       playerFx.overtakeActive = playerErs.active
       playerFx.harvesting = playerErs.harvesting || (car.state.throttle < 0.08 && car.state.speed >= 22)
       playerFx.damageStage = playerDamage.stage
+      playerFx.medicalAlert = Boolean(raceControl.medicalLedAlert)
       view.sync(pos, quat, car.vehicle, car.state, playerFx)
       if (activeAiCount > 0) {
         for (let i = 0; i < activeAiCount; i++) {
@@ -1260,12 +1371,13 @@ startLoop(renderer, (dt) => {
   circuitView.updateStartLights(inMenu || introActiveNow ? null : raceSession.state)
   const activeRaceView = !inMenu && !introActiveNow && phase !== RACE_PHASES.PAUSED && phase !== RACE_PHASES.FINISHED
   const showFlagBanner = !inMenu && !introActiveNow && phase !== RACE_PHASES.PAUSED
+  safetyCar.update(activeRaceView && rcOverlayScratch.scVisible, raceControl.scArcS, rcOverlayScratch.scInThisLap, dt)
   hud.update(car.state, controls.last, raceSession.state, car.cfg.maxRpm, audioTickOpts.active ? playerDamage : null, playerErs, audioTickOpts.active ? playerAero : null, playerTyre)
-  overlays.update(raceSession.state, introActiveNow, showFlagBanner ? raceFlagState : null)
+  overlays.update(raceSession.state, introActiveNow, showFlagBanner ? raceFlagState : null, showFlagBanner ? rcOverlayScratch : null)
   settingsPanel.updateActiveDevice(controls.last, gamepad.connected)
   if (inMenu) mainMenu.updateActiveDevice(controls.last, gamepad.connected)
   const activeAiList = activeAiCount > 0 ? activeAiRacersByCount.get(activeAiCount) : null
-  timingTower.update(raceSession.state.standings, raceSession.state, activeRaceView && activeAiCount > 0, raceFlagState)
+  timingTower.update(raceSession.state.standings, raceSession.state, activeRaceView && activeAiCount > 0, raceFlagState, rcOverlayScratch)
   rivalMarkers.update(activeAiList, raceSession.state.standings, camera, innerWidth, innerHeight, activeRaceView && activeAiCount > 0)
   minimap.update(car.body.position, activeAiList, !inMenu && !introActiveNow && phase !== RACE_PHASES.FINISHED)
   debugAge += dt

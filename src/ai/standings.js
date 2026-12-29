@@ -38,6 +38,7 @@ export function createStandingsTracker(circuit, racers) {
     checkpointsPassed: 0,
     progress: 0,
     finished: false,
+    dnf: false,
     finishTime: Infinity,
     rawFinishTime: Infinity,
     penaltySeconds: 0,
@@ -100,6 +101,7 @@ export function createStandingsTracker(circuit, racers) {
   }
 
   function compareEntries(a, b) {
+    if (a.dnf !== b.dnf) return a.dnf ? 1 : -1
     if (a.finished && b.finished) return a.finishTime - b.finishTime
     if (a.finished !== b.finished) return a.finished ? -1 : 1
     if (Math.abs(b.progress - a.progress) > 1e-4) return b.progress - a.progress
@@ -119,7 +121,8 @@ export function createStandingsTracker(circuit, racers) {
       e.completedLaps = completedLaps
       e.checkpointsPassed = st.checkpointsPassed ?? 0
       e.progress = completedLaps * totalLen + s
-      e.finished = Boolean(st.finished)
+      e.dnf = Boolean(st.dnf)
+      e.finished = !e.dnf && Boolean(st.finished)
       e.penaltySeconds = Number(st.penaltySeconds) || 0
       e.rawFinishTime = e.finished ? (st.rawFinishTime ?? st.finishTime ?? Infinity) : Infinity
       e.finishTime = e.finished ? (st.finishTime ?? (e.rawFinishTime + e.penaltySeconds)) : Infinity
@@ -145,6 +148,7 @@ export function createStandingsTracker(circuit, racers) {
       e.checkpointsPassed = 0
       e.progress = -e.gridIndex
       e.finished = false
+      e.dnf = false
       e.finishTime = Infinity
       e.rawFinishTime = Infinity
       e.penaltySeconds = 0

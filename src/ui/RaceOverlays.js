@@ -10,11 +10,21 @@ export function formatRaceTime(seconds) {
   return `${mins}:${String(secs).padStart(2, '0')}.${String(ms).padStart(3, '0')}`
 }
 
-export function createRaceOverlays(root, { onPauseToggle, onResume, onRestart, onOpenControls, onMainMenu, onSkipIntro }) {
+export function createRaceOverlays(root, { onPauseToggle, onResume, onRestart, onOpenControls, onMainMenu, onSkipIntro, onSkipRedFlag }) {
   root.innerHTML = `
     <div id="hit-flash" aria-hidden="true"></div>
     <div id="flag-banner" hidden role="status" aria-live="polite"><span id="flag-chip"></span><span id="flag-text"></span></div>
     <div id="track-limits-toast" hidden role="status" aria-live="polite"></div>
+    <div id="impact-toast" hidden role="status" aria-live="polite"></div>
+    <div id="stewards-toast" hidden role="status" aria-live="polite"></div>
+    <div id="red-flag-overlay" hidden role="alertdialog" aria-modal="true" aria-label="Red Flag session suspended">
+      <div class="red-flag-card">
+        <span class="red-flag-chip">RED FLAG</span>
+        <h2>SESSION SUSPENDED</h2>
+        <p>Preparing standing restart on the grid...</p>
+        <span class="red-flag-skip">TAP / SPACE / ENTER TO CONTINUE</span>
+      </div>
+    </div>
     <button id="pause-btn" type="button" aria-label="Pause race">Pause</button>
     <div id="intro-overlay" hidden role="region" aria-label="Pre-race broadcast intro">
       <div class="intro-lower-third">
@@ -107,6 +117,9 @@ export function createRaceOverlays(root, { onPauseToggle, onResume, onRestart, o
   const flagChipEl = root.querySelector('#flag-chip')
   const flagTextEl = root.querySelector('#flag-text')
   const trackLimitsToastEl = root.querySelector('#track-limits-toast')
+  const impactToastEl = root.querySelector('#impact-toast')
+  const stewardsToastEl = root.querySelector('#stewards-toast')
+  const redFlagEl = root.querySelector('#red-flag-overlay')
   const pauseBtn = root.querySelector('#pause-btn')
   const pauseKicker = root.querySelector('#pause-kicker')
   const resultsTitle = root.querySelector('#results-title')
@@ -141,6 +154,11 @@ export function createRaceOverlays(root, { onPauseToggle, onResume, onRestart, o
   introEl.addEventListener('pointerdown', (e) => {
     e.stopPropagation()
     onSkipIntro?.()
+  }, { signal })
+
+  redFlagEl?.addEventListener('pointerdown', (e) => {
+    e.stopPropagation()
+    onSkipRedFlag?.()
   }, { signal })
 
   root.querySelector('#pause-resume').addEventListener('click', (e) => {
@@ -180,6 +198,9 @@ export function createRaceOverlays(root, { onPauseToggle, onResume, onRestart, o
   let lastGoActive = false
   let lastFlagKey = ''
   let lastLimitsKey = ''
+  let lastImpactKey = ''
+  let lastStewardsKey = ''
+  let lastRedFlagVisible = false
   let renderedResultsCount = -1
   let menuOpen = false
   let flashTimer = null
@@ -265,6 +286,9 @@ export function createRaceOverlays(root, { onPauseToggle, onResume, onRestart, o
         countdownEl.hidden = true
         if (flagBannerEl) flagBannerEl.hidden = true
         if (trackLimitsToastEl) trackLimitsToastEl.hidden = true
+        if (impactToastEl) impactToastEl.hidden = true
+        if (stewardsToastEl) stewardsToastEl.hidden = true
+        if (redFlagEl) redFlagEl.hidden = true
         if (hitFlashEl) hitFlashEl.style.opacity = '0'
         lastPhase = ''
         lastCountdown = ''
@@ -272,24 +296,63 @@ export function createRaceOverlays(root, { onPauseToggle, onResume, onRestart, o
         lastGoActive = false
         lastFlagKey = ''
         lastLimitsKey = ''
+        lastImpactKey = ''
+        lastStewardsKey = ''
+        lastRedFlagVisible = false
       }
     },
-    update(raceState, introActive = false, flagState = null) {
+    update(raceState, introActive = false, flagState = null, rcOverlay = null) {
       if (menuOpen) return
       const phase = raceState.phase
       const cd = introActive ? '' : (raceState.countdownDisplay || '')
       const modeLabel = raceState.modeLabel || 'TIME TRIAL'
 
-      const showFlag = Boolean(flagState && flagState.flag && flagState.flag !== 'NONE' && !introActive && phase !== 'paused')
-      const flagKey = showFlag ? `${flagState.flag}|${flagState.label}|${flagState.tone}` : ''
+      const hasRcBanner = Boolean(rcOverlay && rcOverlay.bannerLabel && rcOverlay.bannerTone && rcOverlay.bannerTone !== 'none' && !introActive && phase !== 'paused')
+      const showFlag = hasRcBanner || Boolean(flagState && flagState.flag && flagState.flag !== 'NONE' && !introActive && phase !== 'paused')
+      const bannerChip = hasRcBanner ? rcOverlay.bannerChip : (flagState?.chip || '')
+      const bannerText = hasRcBanner ? rcOverlay.bannerLabel : (flagState?.label || flagState?.flag || '')
+      const bannerTone = hasRcBanner ? rcOverlay.bannerTone : (flagState?.tone || 'none')
+      const flagKey = showFlag ? `${bannerChip}|${bannerText}|${bannerTone}` : ''
       if (flagKey !== lastFlagKey) {
         lastFlagKey = flagKey
         if (flagBannerEl) {
           flagBannerEl.hidden = !showFlag
           if (showFlag) {
-            flagBannerEl.className = `flag-${flagState.tone || 'none'}`
-            flagChipEl.textContent = flagState.chip || ''
-            flagTextEl.textContent = flagState.label || flagState.flag
+            flagBannerEl.className = `flag-${bannerTone}`
+            flagChipEl.textContent = bannerChip
+            flagTextEl.textContent = bannerText
+          }
+        }
+      }
+
+      const showRedFlag = Boolean(rcOverlay?.redFlagActive && !introActive && phase === 'running')
+      if (showRedFlag !== lastRedFlagVisible) {
+        lastRedFlagVisible = showRedFlag
+        if (redFlagEl) redFlagEl.hidden = !showRedFlag
+      }
+
+      const impactText = (!introActive && phase === 'running' && rcOverlay?.impactToastText) ? rcOverlay.impactToastText : ''
+      const impactKey = impactText ? `${rcOverlay.impactMedicalCheck ? 'med' : 'std'}|${impactText}` : ''
+      if (impactKey !== lastImpactKey) {
+        lastImpactKey = impactKey
+        if (impactToastEl) {
+          impactToastEl.hidden = !impactText
+          if (impactText) {
+            impactToastEl.textContent = impactText
+            impactToastEl.className = rcOverlay.impactMedicalCheck ? 'is-medical' : ''
+          }
+        }
+      }
+
+      const stewardsText = (!introActive && phase === 'running' && rcOverlay?.stewardsToastText) ? rcOverlay.stewardsToastText : ''
+      const stewardsKey = stewardsText ? `${rcOverlay.stewardsToastTone || 'warning'}|${stewardsText}` : ''
+      if (stewardsKey !== lastStewardsKey) {
+        lastStewardsKey = stewardsKey
+        if (stewardsToastEl) {
+          stewardsToastEl.hidden = !stewardsText
+          if (stewardsText) {
+            stewardsToastEl.textContent = stewardsText
+            stewardsToastEl.className = `is-${rcOverlay.stewardsToastTone || 'warning'}`
           }
         }
       }
@@ -374,9 +437,14 @@ export function createRaceOverlays(root, { onPauseToggle, onResume, onRestart, o
               tdTeam.className = 'col-team'
               tdTeam.textContent = row.team
               const tdTime = document.createElement('td')
-              tdTime.textContent = row.finished && Number.isFinite(row.finishTime)
-                ? formatRaceTime(row.finishTime)
-                : `L${row.lap}`
+              if (row.dnf) {
+                tdTime.textContent = 'DNF'
+                tdTime.className = 'res-dnf'
+              } else {
+                tdTime.textContent = row.finished && Number.isFinite(row.finishTime)
+                  ? formatRaceTime(row.finishTime)
+                  : `L${row.lap}`
+              }
               const tdPen = document.createElement('td')
               const rowPen = Number(row.penaltySeconds) || 0
               tdPen.textContent = rowPen > 0 ? `+${rowPen}s` : '--'
