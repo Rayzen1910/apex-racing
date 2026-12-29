@@ -24,9 +24,9 @@ export function createComposer(renderer, scene, camera, { qualityTier = 'medium'
     // Lazily allocate bloom + color grading targets only when Ultra tier is actually selected.
     ultraPass = new EffectPass(
       camera,
-      new BloomEffect({ intensity: 0.28, luminanceThreshold: 0.92, luminanceSmoothing: 0.18, mipmapBlur: true }),
-      new BrightnessContrastEffect({ brightness: 0.015, contrast: 0.055 }),
-      new HueSaturationEffect({ hue: 0, saturation: 0.07 })
+      new BloomEffect({ intensity: 0.48, luminanceThreshold: 0.84, luminanceSmoothing: 0.22, mipmapBlur: true }),
+      new BrightnessContrastEffect({ brightness: 0.01, contrast: 0.11 }),
+      new HueSaturationEffect({ hue: 0, saturation: 0.14 })
     )
     composer.addPass(ultraPass)
     return ultraPass
@@ -39,7 +39,7 @@ export function createComposer(renderer, scene, camera, { qualityTier = 'medium'
     basePass = new EffectPass(
       camera,
       new SMAAEffect(),
-      new VignetteEffect({ darkness: 0.36, offset: 0.32 })
+      new VignetteEffect({ darkness: 0.34, offset: 0.34 })
     )
     composer.addPass(basePass)
     if (preset.bloom || preset.colorGrading) ensureUltraPass()

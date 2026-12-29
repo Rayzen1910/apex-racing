@@ -5,7 +5,7 @@ import { createCircuitData } from '../src/tracks/circuitData.js'
 import { createAiDriver } from '../src/ai/aiDriver.js'
 import { buildGridSlots, DEFAULT_GRID_ROSTER } from '../src/ai/gridConfig.js'
 import { createStandingsTracker } from '../src/ai/standings.js'
-import { computeRivalMarkerData, projectRivalMarkerToScreen } from '../src/ui/RivalMarkers.js'
+import { computeRivalMarkerData, projectRivalMarkerToScreen, selectClosestSameLapRivals } from '../src/ui/RivalMarkers.js'
 import { computeMinimapTransform, mapPointToMinimap } from '../src/ui/Minimap.js'
 
 const circuit = createCircuitData()
@@ -98,23 +98,50 @@ test('aiDriver emits reset once after prolonged stall for safe stuck recovery', 
   assert.equal(after.reset, false, 'should not spam reset on subsequent tick')
 })
 
-test('buildGridSlots creates 4 staggered non-overlapping slots with player on start line', () => {
+test('buildGridSlots creates 12 staggered 2-by-2 non-overlapping on-track slots with player on start line', () => {
+  assert.equal(DEFAULT_GRID_ROSTER.length, 12)
+  const codes = new Set()
+  const numbers = new Set()
+  for (const r of DEFAULT_GRID_ROSTER) {
+    assert.ok(typeof r.code === 'string' && r.code.length === 3, `bad code for ${r.id}`)
+    assert.ok(Number.isInteger(r.number) && r.number > 0, `bad number for ${r.id}`)
+    assert.equal(codes.has(r.code), false, `duplicate code ${r.code}`)
+    assert.equal(numbers.has(r.number), false, `duplicate number ${r.number}`)
+    codes.add(r.code)
+    numbers.add(r.number)
+  }
+
   const slots = buildGridSlots(circuit, DEFAULT_GRID_ROSTER)
-  assert.equal(slots.length, 4)
+  assert.equal(slots.length, 12)
   assert.equal(slots[0].isPlayer, true)
   assert.equal(slots[0].x, circuit.start.x)
   assert.equal(slots[0].z, circuit.start.z)
 
   for (let i = 0; i < slots.length; i++) {
+    // Verify each slot sits safely inside the drivable asphalt width
+    let minCenterDist = Infinity
+    for (let k = 0; k < circuit.points.length; k++) {
+      const p = circuit.points[k]
+      const d = Math.hypot(slots[i].x - p.x, slots[i].z - p.z)
+      if (d < minCenterDist) minCenterDist = d
+    }
+    assert.ok(minCenterDist <= circuit.halfWidth - 2.0, `slot ${i} too close to edge: ${minCenterDist.toFixed(2)}m`)
+
+    if (i > 0) {
+      // Behind start line in wrapped arc-length space and within safe straight length
+      const behind = circuit.length - slots[i].s
+      assert.ok(behind >= 8.0 && behind <= 70.0, `slot ${i} unexpected start distance: ${behind.toFixed(2)}m`)
+    }
+
     for (let j = i + 1; j < slots.length; j++) {
       const dist = Math.hypot(slots[i].x - slots[j].x, slots[i].z - slots[j].z)
-      assert.ok(dist >= 5.0, `slots ${i} and ${j} too close: ${dist.toFixed(2)}m`)
+      assert.ok(dist >= 8.5, `slots ${i} and ${j} too close: ${dist.toFixed(2)}m`)
     }
   }
 })
 
 test('standingsTracker sorts live grid, mid-race laps, and finished cars correctly', () => {
-  const slots = buildGridSlots(circuit, DEFAULT_GRID_ROSTER)
+  const slots = buildGridSlots(circuit, DEFAULT_GRID_ROSTER.slice(0, 4))
   const tracker = createStandingsTracker(circuit, slots)
 
   // Initial staggered grid: player at start (s=0) must be P1/4, AI behind start line must NOT wrap ahead!
@@ -239,26 +266,53 @@ test('aiDriver avoids side-by-side rivals instead of steering into them', () => 
   assert.ok(outLeft.steer > 0.02, `expected right steer away from left-side rival, got ${outLeft.steer}`)
 })
 
-test('ai grid slots and preferred launch lines maintain safe clearance', () => {
+test('ai grid slots and preferred launch lines maintain safe clearance for all 11 AI', () => {
   const slots = buildGridSlots(circuit, DEFAULT_GRID_ROSTER)
   const aiSlots = slots.filter((s) => !s.isPlayer)
-  assert.equal(aiSlots.length, 3)
+  assert.equal(aiSlots.length, 11)
 
-  // Distinct non-overlapping preferredLineOffset values (>= 3.0m apart).
+  // Every preferred line stays cleanly inside asphalt width with balanced pace spread.
+  let minPace = Infinity
+  let maxPace = -Infinity
   for (let i = 0; i < aiSlots.length; i++) {
-    for (let j = i + 1; j < aiSlots.length; j++) {
-      const gap = Math.abs(aiSlots[i].aiConfig.preferredLineOffset - aiSlots[j].aiConfig.preferredLineOffset)
-      assert.ok(gap >= 3.0, `preferred lines too close for ${aiSlots[i].id} and ${aiSlots[j].id}: ${gap.toFixed(2)}m`)
+    const { pace, preferredLineOffset } = aiSlots[i].aiConfig
+    assert.ok(Math.abs(preferredLineOffset) <= circuit.halfWidth - 2.5, `unsafe line offset for ${aiSlots[i].id}: ${preferredLineOffset}`)
+    if (pace < minPace) minPace = pace
+    if (pace > maxPace) maxPace = pace
+    if (i > 0) {
+      const prevOff = aiSlots[i - 1].aiConfig.preferredLineOffset
+      assert.ok(Math.abs(preferredLineOffset - prevOff) >= 3.0, `consecutive slots ${aiSlots[i - 1].id}/${aiSlots[i].id} share line: ${prevOff} vs ${preferredLineOffset}`)
     }
   }
+  assert.ok(maxPace - minPace >= 0.2, `pace spread too tight: ${minPace}..${maxPace}`)
 
-  // Row spacing of 9.0m ensures every pair of slots is well separated.
+  // Staggered 2-by-2 row spacing ensures every pair of slots has >= 9.0m separation.
   for (let i = 0; i < slots.length; i++) {
     for (let j = i + 1; j < slots.length; j++) {
       const dist = Math.hypot(slots[i].x - slots[j].x, slots[i].z - slots[j].z)
       assert.ok(dist >= 9.0, `slots ${i} and ${j} closer than 9.0m: ${dist.toFixed(2)}m`)
     }
   }
+})
+
+test('rivalMarkers prioritizes closest 5 same-lap rivals when more than 5 compete', () => {
+  const player = { id: 'player', isPlayer: true, lap: 2, progress: 1000 }
+  const standings = [
+    player,
+    { id: 'ai-1', isPlayer: false, lap: 2, progress: 1180 }, // 180m
+    { id: 'ai-2', isPlayer: false, lap: 2, progress: 985 },  // 15m
+    { id: 'ai-3', isPlayer: false, lap: 1, progress: 1001 }, // diff lap (must exclude)
+    { id: 'ai-4', isPlayer: false, lap: 2, progress: 1040 }, // 40m
+    { id: 'ai-5', isPlayer: false, lap: 2, progress: 910 },  // 90m
+    { id: 'ai-6', isPlayer: false, lap: 2, progress: 1008 }, // 8m
+    { id: 'ai-7', isPlayer: false, lap: 2, progress: 1025 }, // 25m
+    { id: 'ai-8', isPlayer: false, lap: 2, progress: 860 },  // 140m
+    { id: 'ai-9', isPlayer: false, lap: 3, progress: 999 },  // diff lap (must exclude)
+    { id: 'ai-10', isPlayer: false, lap: 2, progress: 1260 }, // 260m
+    { id: 'ai-11', isPlayer: false, lap: 2, progress: 968 }, // 32m
+  ]
+  const picks = selectClosestSameLapRivals(player, standings, 5)
+  assert.deepEqual(picks.map((p) => p.id), ['ai-6', 'ai-2', 'ai-7', 'ai-11', 'ai-4'])
 })
 
 test('rivalMarkers strictly hides rivals on a different lap and formats same-lap distance', () => {

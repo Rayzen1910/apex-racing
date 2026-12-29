@@ -68,22 +68,26 @@ function buildRibbon(points, innerOffset, outerOffset, y, colorFn = null, uvScal
 }
 
 function applySurfaceMaps(material, maps, fallbackColor, { roughness = 0.85, useColorMap = true } = {}) {
-  if (maps) {
-    material.color.setHex(useColorMap ? 0xffffff : fallbackColor)
-    material.map = useColorMap ? maps.map : null
-    material.bumpMap = maps.bumpMap
-    material.bumpScale = maps.bumpScale
-    material.roughnessMap = maps.roughnessMap
-    material.roughness = 1.0
-  } else {
-    material.color.setHex(fallbackColor)
-    material.map = null
-    material.bumpMap = null
-    material.bumpScale = 0
-    material.roughnessMap = null
-    material.roughness = roughness
-  }
-  material.needsUpdate = true
+  const nextMap = maps && useColorMap ? maps.map : null
+  const nextBump = maps ? maps.bumpMap : null
+  const nextRoughMap = maps ? maps.roughnessMap : null
+  const nextBumpScale = maps ? maps.bumpScale : 0
+  const nextRough = maps ? 1.0 : roughness
+  const nextColor = maps && useColorMap ? 0xffffff : fallbackColor
+
+  const needsRecompile = (
+    Boolean(material.map) !== Boolean(nextMap) ||
+    Boolean(material.bumpMap) !== Boolean(nextBump) ||
+    Boolean(material.roughnessMap) !== Boolean(nextRoughMap)
+  )
+
+  material.color.setHex(nextColor)
+  material.map = nextMap
+  material.bumpMap = nextBump
+  material.bumpScale = nextBumpScale
+  material.roughnessMap = nextRoughMap
+  material.roughness = nextRough
+  if (needsRecompile) material.needsUpdate = true
 }
 
 export function createCircuitView(circuit, options = {}) {
@@ -104,6 +108,7 @@ export function createCircuitView(circuit, options = {}) {
   const grass = new Mesh(grassGeo, grassMat)
   grass.rotation.x = -Math.PI / 2
   grass.position.set(bounds.centerX, -0.02, bounds.centerZ)
+  grass.receiveShadow = true
   group.add(grass)
 
   // 2. Gravel runoff (left + right combined ribbon)
@@ -112,13 +117,17 @@ export function createCircuitView(circuit, options = {}) {
     const inner = side * (kerbOffset - 0.1)
     const outer = side * (barrierOffset + 0.5)
     const geo = trackGeo(buildRibbon(points, side > 0 ? inner : outer, side > 0 ? outer : inner, 0.005, null, 0.14))
-    group.add(new Mesh(geo, runoffMat))
+    const runoff = new Mesh(geo, runoffMat)
+    runoff.receiveShadow = true
+    group.add(runoff)
   }
 
   // 3. Asphalt track surface
   const asphaltGeo = trackGeo(buildRibbon(points, -halfWidth, halfWidth, 0.015, null, 0.09))
   const asphaltMat = trackMat(new MeshStandardMaterial({ color: 0x2b3038, metalness: 0.04, roughness: 0.84 }))
-  group.add(new Mesh(asphaltGeo, asphaltMat))
+  const asphalt = new Mesh(asphaltGeo, asphaltMat)
+  asphalt.receiveShadow = true
+  group.add(asphalt)
 
   // 4. Alternating red/white kerbs (single material via vertexColors)
   const kerbMat = trackMat(new MeshStandardMaterial({ vertexColors: true, metalness: 0.02, roughness: 0.68 }))
@@ -129,7 +138,9 @@ export function createCircuitView(circuit, options = {}) {
     const inner = side * halfWidth
     const outer = side * kerbOffset
     const geo = trackGeo(buildRibbon(points, side > 0 ? inner : outer, side > 0 ? outer : inner, 0.025, kerbColorFn, 0.16))
-    group.add(new Mesh(geo, kerbMat))
+    const kerb = new Mesh(geo, kerbMat)
+    kerb.receiveShadow = true
+    group.add(kerb)
   }
 
   const windUniforms = {
@@ -159,8 +170,8 @@ export function createCircuitView(circuit, options = {}) {
   sfGroup.position.set(start.x, 0.03, start.z)
   sfGroup.rotation.y = start.yaw
   const tileGeo = trackGeo(new PlaneGeometry(1.5, 1.5))
-  const whiteMat = trackMat(new MeshBasicMaterial({ color: 0xf8fafc }))
-  const blackMat = trackMat(new MeshBasicMaterial({ color: 0x0e1116 }))
+  const whiteMat = trackMat(new MeshStandardMaterial({ color: 0xf8fafc, metalness: 0.0, roughness: 0.78 }))
+  const blackMat = trackMat(new MeshStandardMaterial({ color: 0x0e1116, metalness: 0.0, roughness: 0.82 }))
   const cols = Math.floor(circuit.width / 1.5)
   const startX = -((cols - 1) * 1.5) * 0.5
   for (let c = 0; c < cols; c++) {
@@ -168,6 +179,7 @@ export function createCircuitView(circuit, options = {}) {
       const m = new Mesh(tileGeo, (c + r) % 2 === 0 ? whiteMat : blackMat)
       m.rotation.x = -Math.PI / 2
       m.position.set(startX + c * 1.5, 0, (r - 0.5) * 1.5)
+      m.receiveShadow = true
       sfGroup.add(m)
     }
   }
@@ -202,6 +214,8 @@ export function createCircuitView(circuit, options = {}) {
     barrierMesh.setMatrixAt(i, dummy.matrix)
     barrierMesh.setColorAt(i, s.index % 4 < 2 ? cRed : cWhite)
   }
+  barrierMesh.castShadow = true
+  barrierMesh.receiveShadow = true
   barrierMesh.instanceMatrix.needsUpdate = true
   if (barrierMesh.instanceColor) barrierMesh.instanceColor.needsUpdate = true
   group.add(barrierMesh)
@@ -252,6 +266,10 @@ export function createCircuitView(circuit, options = {}) {
     dummy.updateMatrix()
     crowns.setMatrixAt(i, dummy.matrix)
   }
+  trunks.castShadow = true
+  trunks.receiveShadow = true
+  crowns.castShadow = true
+  crowns.receiveShadow = true
   trunks.instanceMatrix.needsUpdate = true
   crowns.instanceMatrix.needsUpdate = true
   group.add(trunks, crowns)

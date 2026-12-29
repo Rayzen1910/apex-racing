@@ -2,7 +2,7 @@ import { WebGLRenderer, PCFShadowMap, ACESFilmicToneMapping } from 'three'
 import { computeEffectivePixelRatio, getQualityPreset } from '../effects/qualityTiers.js'
 
 export function createRenderer({ qualityTier = 'medium', onContextLost, onContextRestored } = {}) {
-  const renderer = new WebGLRenderer({ powerPreference: 'high-performance', antialias: false, stencil: false, depth: false })
+  const renderer = new WebGLRenderer({ powerPreference: 'high-performance', antialias: false, stencil: false, depth: true })
   renderer.shadowMap.type = PCFShadowMap
   renderer.toneMapping = ACESFilmicToneMapping
   let activeTier = qualityTier

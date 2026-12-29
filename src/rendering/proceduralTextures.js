@@ -213,12 +213,18 @@ export function createProceduralTextureSet({ qualityTier = 'medium', maxAnisotro
 
   const updateAnisotropy = () => {
     for (const entry of cache.values()) {
-      entry.map.anisotropy = anisotropy
-      entry.bumpMap.anisotropy = anisotropy
-      entry.roughnessMap.anisotropy = anisotropy
-      entry.map.needsUpdate = true
-      entry.bumpMap.needsUpdate = true
-      entry.roughnessMap.needsUpdate = true
+      if (entry.map.anisotropy !== anisotropy) {
+        entry.map.anisotropy = anisotropy
+        entry.map.needsUpdate = true
+      }
+      if (entry.bumpMap.anisotropy !== anisotropy) {
+        entry.bumpMap.anisotropy = anisotropy
+        entry.bumpMap.needsUpdate = true
+      }
+      if (entry.roughnessMap.anisotropy !== anisotropy) {
+        entry.roughnessMap.anisotropy = anisotropy
+        entry.roughnessMap.needsUpdate = true
+      }
     }
   }
 

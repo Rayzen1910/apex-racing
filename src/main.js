@@ -144,16 +144,20 @@ setBootStage('Building procedural textures...')
 const maxAnisotropy = renderer.capabilities?.getMaxAnisotropy?.() ?? 1
 const textureSet = createProceduralTextureSet({ qualityTier: controlSettings.qualityTier, maxAnisotropy })
 const camera = new PerspectiveCamera(60, Math.max(1, innerWidth) / Math.max(1, innerHeight), 0.2, 2400)
-const sun = new DirectionalLight(0xffffff, 1.65)
+const sun = new DirectionalLight(0xffffff, initialPreset.sunIntensity ?? 1.65)
 sun.position.set(60, 120, -40)
 sun.shadow.camera.near = 10
-sun.shadow.camera.far = 320
-sun.shadow.camera.left = -95
-sun.shadow.camera.right = 95
-sun.shadow.camera.top = 95
-sun.shadow.camera.bottom = -95
+sun.shadow.camera.far = 280
+sun.shadow.camera.left = -65
+sun.shadow.camera.right = 65
+sun.shadow.camera.top = 65
+sun.shadow.camera.bottom = -65
+sun.shadow.bias = -0.0004
+sun.shadow.normalBias = 0.03
+sun.shadow.radius = 2
 sun.shadow.camera.updateProjectionMatrix()
-scene.add(new HemisphereLight(0xdceeff, 0x445544, 1.35), sun, sun.target)
+const hemiLight = new HemisphereLight(0xdceeff, 0x445544, initialPreset.hemiIntensity ?? 1.35)
+scene.add(hemiLight, sun, sun.target)
 
 setBootStage('Creating circuit & physics...')
 const world = createWorld()
@@ -194,30 +198,8 @@ syncSunShadowTarget(START[0], START[2])
 raceSession.seed(car.body.position.x, car.body.position.z)
 const view = createCarView(scene, car.cfg, gridSlots[0].livery, { qualityTier: controlSettings.qualityTier })
 
+const maxAiCount = Math.max(0, gridSlots.length - 1)
 const aiRacers = []
-for (let i = 1; i < gridSlots.length; i++) {
-  const slot = gridSlots[i]
-  const aiCar = createFormulaCar(world)
-  aiCar.reset(slot.x, slot.z, slot.yaw)
-  const aiView = createCarView(scene, aiCar.cfg, slot.livery, { qualityTier: controlSettings.qualityTier })
-  const aiDriver = createAiDriver(circuit, slot.aiConfig)
-  const aiTracker = createLapTracker(circuit.checkpoints)
-  aiTracker.seed(aiCar.body.position.x, aiCar.body.position.z)
-  aiRacers.push({
-    slot,
-    car: aiCar,
-    view: aiView,
-    driver: aiDriver,
-    tracker: aiTracker,
-    prev: aiCar.body.position.clone(),
-    prevQ: aiCar.body.quaternion.clone(),
-    pos: aiCar.body.position.clone(),
-    quat: aiCar.body.quaternion.clone(),
-    pose: { x: slot.x, z: slot.z, yaw: slot.yaw, speed: 0 },
-    finished: false,
-    finishTime: Infinity,
-  })
-}
 const standingStates = gridSlots.map((slot) => ({
   x: slot.x,
   z: slot.z,
@@ -227,18 +209,57 @@ const standingStates = gridSlots.map((slot) => ({
   finished: false,
   finishTime: Infinity,
 }))
-const standingsByAiCount = [null]
-const activeAiRacersByCount = [[]]
-const aiRivalListsByCount = [[]]
-for (let c = 1; c <= aiRacers.length; c++) {
-  standingsByAiCount.push(createStandingsTracker(circuit, gridSlots.slice(0, 1 + c)))
-  activeAiRacersByCount.push(aiRacers.slice(0, c))
-  const lists = []
-  for (let aiIdx = 0; aiIdx < c; aiIdx++) {
-    lists.push(standingStates.slice(0, 1 + c).filter((_, sIdx) => sIdx !== aiIdx + 1))
+const standingsByAiCount = new Map([[0, null]])
+const activeAiRacersByCount = new Map([[0, []]])
+const aiRivalListsByCount = new Map([[0, []]])
+
+const ensureAiPool = (count) => {
+  const target = Math.max(0, Math.min(maxAiCount, count))
+  for (let i = aiRacers.length; i < target; i++) {
+    const slot = gridSlots[i + 1]
+    const aiCar = createFormulaCar(world)
+    aiCar.reset(slot.x, slot.z, slot.yaw)
+    const aiView = createCarView(scene, aiCar.cfg, slot.livery, { qualityTier: controlSettings.qualityTier })
+    const aiDriver = createAiDriver(circuit, slot.aiConfig)
+    const aiTracker = createLapTracker(circuit.checkpoints)
+    aiTracker.seed(aiCar.body.position.x, aiCar.body.position.z)
+    aiRacers.push({
+      slot,
+      car: aiCar,
+      view: aiView,
+      driver: aiDriver,
+      tracker: aiTracker,
+      inWorld: true,
+      prev: aiCar.body.position.clone(),
+      prevQ: aiCar.body.quaternion.clone(),
+      pos: aiCar.body.position.clone(),
+      quat: aiCar.body.quaternion.clone(),
+      pose: { x: slot.x, z: slot.z, yaw: slot.yaw, speed: 0 },
+      finished: false,
+      finishTime: Infinity,
+    })
   }
-  aiRivalListsByCount.push(lists)
 }
+
+const ensureAiCountCaches = (count) => {
+  if (count <= 0) return
+  ensureAiPool(count)
+  if (!standingsByAiCount.has(count)) {
+    standingsByAiCount.set(count, createStandingsTracker(circuit, gridSlots.slice(0, 1 + count)))
+  }
+  if (!activeAiRacersByCount.has(count)) {
+    activeAiRacersByCount.set(count, aiRacers.slice(0, count))
+  }
+  if (!aiRivalListsByCount.has(count)) {
+    const lists = []
+    for (let aiIdx = 0; aiIdx < count; aiIdx++) {
+      lists.push(standingStates.slice(0, 1 + count).filter((_, sIdx) => sIdx !== aiIdx + 1))
+    }
+    aiRivalListsByCount.set(count, lists)
+  }
+}
+
+if (activeAiCount > 0) ensureAiCountCaches(activeAiCount)
 const updateStandings = () => {
   const pState = raceSession.state
   if (activeAiCount === 0) {
@@ -265,7 +286,8 @@ const updateStandings = () => {
     st.finished = ai.finished
     st.finishTime = ai.finishTime
   }
-  const activeStandings = standingsByAiCount[activeAiCount]
+  const activeStandings = standingsByAiCount.get(activeAiCount)
+  if (!activeStandings) return
   raceSession.state.standings = activeStandings.update(standingStates)
   raceSession.state.positionLabel = activeStandings.playerPositionLabel
 }
@@ -289,6 +311,8 @@ const applyQualitySettings = (tier) => {
   for (let i = 0; i < aiRacers.length; i++) aiRacers[i].view.applyQuality(preset.id)
   trackParticles.setEnabled(preset.particles, preset.maxParticles)
   skidmarks.setEnabled(preset.skidmarks)
+  sun.intensity = preset.sunIntensity ?? 1.65
+  hemiLight.intensity = preset.hemiIntensity ?? 1.35
   sun.castShadow = preset.shadows
   if (preset.shadows && sun.shadow.mapSize.x !== preset.shadowMapSize) {
     sun.shadow.mapSize.set(preset.shadowMapSize, preset.shadowMapSize)
@@ -309,7 +333,7 @@ const gamepad = createGamepadSource({
 const controls = createInput([keyboard, touch, gamepad], { getSettings })
 const telemetry = createTelemetry()
 const hud = createHud(document.getElementById('hud'))
-const rivalMarkers = createRivalMarkers(document.getElementById('rival-markers-root'), { maxMarkers: aiRacers.length })
+const rivalMarkers = createRivalMarkers(document.getElementById('rival-markers-root'), { maxMarkers: maxAiCount, maxVisible: 5 })
 const minimap = createMinimap(document.getElementById('minimap-root'), circuit)
 const settingsPanel = createSettingsPanel(document.getElementById('settings'), {
   getSettings,
@@ -336,22 +360,21 @@ const closeSettingsIfOpen = () => {
 }
 
 const setActiveAiCount = (count) => {
-  const next = Math.max(0, Math.min(aiRacers.length, count))
+  const next = Math.max(0, Math.min(maxAiCount, count))
+  if (next > 0) ensureAiCountCaches(next)
   activeAiCount = next
   for (let i = 0; i < aiRacers.length; i++) {
     const ai = aiRacers[i]
     const enabled = i < next
     ai.view.setVisible(enabled)
-    const inWorld = world.bodies.includes(ai.car.body)
-    if (enabled && !inWorld) world.addBody(ai.car.body)
-    else if (!enabled && inWorld) world.removeBody(ai.car.body)
+    if (enabled && !ai.inWorld) {
+      ai.car.vehicle.addToWorld(world)
+      ai.inWorld = true
+    } else if (!enabled && ai.inWorld) {
+      ai.car.vehicle.removeFromWorld(world)
+      ai.inWorld = false
+    }
   }
-}
-// Apply initial Time Trial visibility & physics state (0 active AI).
-for (let i = 0; i < aiRacers.length; i++) {
-  const enabled = i < activeAiCount
-  aiRacers[i].view.setVisible(enabled)
-  if (!enabled) world.removeBody(aiRacers[i].car.body)
 }
 
 const resetCarToStart = () => {
@@ -360,7 +383,7 @@ const resetCarToStart = () => {
   chase.snap()
 }
 const resetAiGrid = () => {
-  for (let i = 0; i < aiRacers.length; i++) {
+  for (let i = 0; i < activeAiCount; i++) {
     const ai = aiRacers[i]
     const s = ai.slot
     ai.car.reset(s.x, s.z, s.yaw)
@@ -382,7 +405,7 @@ const doRestart = () => {
   skidmarks.clear()
   resetCarToStart()
   resetAiGrid()
-  standingsByAiCount[activeAiCount]?.reset()
+  standingsByAiCount.get(activeAiCount)?.reset()
   raceSession.restart(car.body.position.x, car.body.position.z)
   updateStandings()
 }
@@ -418,7 +441,7 @@ const startMode = (modeId, lapCount, aiCount = currentAiCount) => {
   setActiveAiCount(currentMode.aiCount > 0 ? currentAiCount : 0)
   resetCarToStart()
   resetAiGrid()
-  standingsByAiCount[activeAiCount]?.reset()
+  standingsByAiCount.get(activeAiCount)?.reset()
   raceSession.configure({
     totalLaps: currentLaps,
     modeLabel: currentMode.label,
@@ -536,7 +559,7 @@ const stepper = createStepper(FIXED_STEP, (dt) => {
   const isRunning = raceSession.state.phase === RACE_PHASES.RUNNING
   car.update(activeInput, dt)
   if (activeAiCount > 0) {
-    const rivalLists = aiRivalListsByCount[activeAiCount]
+    const rivalLists = aiRivalListsByCount.get(activeAiCount)
     for (let i = 0; i < activeAiCount; i++) {
       const ai = aiRacers[i]
       ai.prev.copy(ai.car.body.position)
@@ -688,7 +711,7 @@ startLoop(renderer, (dt) => {
   settingsPanel.updateActiveDevice(controls.last, gamepad.connected)
   if (inMenu) mainMenu.updateActiveDevice(controls.last, gamepad.connected)
   const activeRaceView = !inMenu && phase !== RACE_PHASES.PAUSED && phase !== RACE_PHASES.FINISHED
-  const activeAiList = activeAiCount > 0 ? activeAiRacersByCount[activeAiCount] : null
+  const activeAiList = activeAiCount > 0 ? activeAiRacersByCount.get(activeAiCount) : null
   rivalMarkers.update(activeAiList, raceSession.state.standings, camera, innerWidth, innerHeight, activeRaceView && activeAiCount > 0)
   minimap.update(car.body.position, activeAiList, !inMenu && phase !== RACE_PHASES.FINISHED)
   debugAge += dt

@@ -96,9 +96,42 @@ export function projectRivalMarkerToScreen(
 }
 
 /**
- * Create a pooled rival-distance marker overlay bound to #rival-markers-root.
+ * Select up to maxVisible closest same-lap rival entries by |deltaS| (zero allocations when `out` is reused).
  */
-export function createRivalMarkers(root, { maxMarkers = 3, heightOffset = 1.45 } = {}) {
+export function selectClosestSameLapRivals(playerStanding, standings, maxVisible = 5, out = null) {
+  const result = out ?? []
+  result.length = 0
+  if (!playerStanding || !Array.isArray(standings) || maxVisible <= 0) return result
+
+  for (let i = 0; i < standings.length; i++) {
+    const rival = standings[i]
+    if (
+      !rival ||
+      rival.isPlayer ||
+      rival.lap !== playerStanding.lap ||
+      !Number.isFinite(rival.progress) ||
+      !Number.isFinite(playerStanding.progress)
+    ) {
+      continue
+    }
+    const absDelta = Math.abs(rival.progress - playerStanding.progress)
+    let insertAt = result.length
+    while (insertAt > 0 && absDelta < Math.abs(result[insertAt - 1].progress - playerStanding.progress)) {
+      insertAt--
+    }
+    if (insertAt < maxVisible) {
+      result.splice(insertAt, 0, rival)
+      if (result.length > maxVisible) result.length = maxVisible
+    }
+  }
+  return result
+}
+
+/**
+ * Create a pooled rival-distance marker overlay bound to #rival-markers-root.
+ * Supports up to maxMarkers AI rivals while prioritizing the closest maxVisible same-lap arrows.
+ */
+export function createRivalMarkers(root, { maxMarkers = 11, maxVisible = 5, heightOffset = 1.45 } = {}) {
   if (!root) {
     return {
       update() {},
@@ -107,13 +140,14 @@ export function createRivalMarkers(root, { maxMarkers = 3, heightOffset = 1.45 }
     }
   }
 
+  const visibleCap = Math.max(1, Math.min(maxMarkers, maxVisible))
   const container = document.createElement('div')
   container.id = 'rival-markers'
   container.setAttribute('aria-hidden', 'true')
   container.hidden = true
 
   const pool = []
-  for (let i = 0; i < maxMarkers; i++) {
+  for (let i = 0; i < visibleCap; i++) {
     const el = document.createElement('div')
     el.className = 'rival-marker'
     el.hidden = true
@@ -137,6 +171,12 @@ export function createRivalMarkers(root, { maxMarkers = 3, heightOffset = 1.45 }
   }
   const markerScratch = { visible: false, ahead: true, deltaS: 0, distanceMeters: 0, label: '' }
   const screenScratch = { x: 0, y: 0, onScreen: false, inFront: false }
+  const selected = Array.from({ length: visibleCap }, () => ({
+    aiIndex: -1,
+    absDelta: Infinity,
+    ahead: true,
+    label: '',
+  }))
   let containerHidden = true
 
   function hideSlot(slot) {
@@ -186,18 +226,43 @@ export function createRivalMarkers(root, { maxMarkers = 3, heightOffset = 1.45 }
       }
       camera.updateMatrixWorld()
 
-      const limit = Math.min(pool.length, aiRacers.length)
-      for (let i = 0; i < limit; i++) {
-        const slot = pool[i]
+      // Insertion-sort up to visibleCap closest same-lap rivals with zero allocations.
+      let selectedCount = 0
+      const scanLimit = Math.min(maxMarkers, aiRacers.length)
+      for (let i = 0; i < scanLimit; i++) {
         const ai = aiRacers[i]
         const rivalStanding = findStandingById(standings, ai.slot.id)
         computeRivalMarkerData(playerStanding, rivalStanding, markerScratch)
-        if (!markerScratch.visible) {
-          hideSlot(slot)
-          continue
-        }
+        if (!markerScratch.visible) continue
 
-        const p = ai.pos
+        const absDelta = Math.abs(markerScratch.deltaS)
+        if (selectedCount === visibleCap && absDelta >= selected[selectedCount - 1].absDelta) continue
+
+        let insertAt = selectedCount < visibleCap ? selectedCount : visibleCap - 1
+        while (insertAt > 0 && absDelta < selected[insertAt - 1].absDelta) {
+          insertAt--
+        }
+        const upper = Math.min(selectedCount, visibleCap - 1)
+        for (let k = upper; k > insertAt; k--) {
+          const dst = selected[k]
+          const src = selected[k - 1]
+          dst.aiIndex = src.aiIndex
+          dst.absDelta = src.absDelta
+          dst.ahead = src.ahead
+          dst.label = src.label
+        }
+        const target = selected[insertAt]
+        target.aiIndex = i
+        target.absDelta = absDelta
+        target.ahead = markerScratch.ahead
+        target.label = markerScratch.label
+        if (selectedCount < visibleCap) selectedCount++
+      }
+
+      for (let i = 0; i < selectedCount; i++) {
+        const slot = pool[i]
+        const pick = selected[i]
+        const p = aiRacers[pick.aiIndex].pos
         projectRivalMarkerToScreen(
           p.x,
           p.y + heightOffset,
@@ -209,7 +274,7 @@ export function createRivalMarkers(root, { maxMarkers = 3, heightOffset = 1.45 }
           scratch
         )
 
-        const cls = markerScratch.ahead
+        const cls = pick.ahead
           ? (screenScratch.onScreen ? 'rival-marker is-ahead' : 'rival-marker is-ahead is-clamped')
           : (screenScratch.onScreen ? 'rival-marker is-behind' : 'rival-marker is-behind is-clamped')
 
@@ -221,9 +286,9 @@ export function createRivalMarkers(root, { maxMarkers = 3, heightOffset = 1.45 }
           slot.el.className = cls
           slot.cls = cls
         }
-        if (slot.label !== markerScratch.label) {
-          slot.el.textContent = markerScratch.label
-          slot.label = markerScratch.label
+        if (slot.label !== pick.label) {
+          slot.el.textContent = pick.label
+          slot.label = pick.label
         }
         const rx = Math.round(screenScratch.x)
         const ry = Math.round(screenScratch.y)
@@ -236,7 +301,7 @@ export function createRivalMarkers(root, { maxMarkers = 3, heightOffset = 1.45 }
         }
       }
 
-      for (let i = limit; i < pool.length; i++) hideSlot(pool[i])
+      for (let i = selectedCount; i < pool.length; i++) hideSlot(pool[i])
     },
     hideAll,
     destroy() {

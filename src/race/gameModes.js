@@ -8,7 +8,7 @@ export const MODE_IDS = Object.freeze({
 })
 
 export const LAP_OPTIONS = Object.freeze([1, 3, 5])
-export const AI_COUNT_OPTIONS = Object.freeze([1, 2, 3])
+export const AI_COUNT_OPTIONS = Object.freeze([1, 3, 5, 9, 11])
 export const DEFAULT_MODE_ID = MODE_IDS.TIME_TRIAL
 export const DEFAULT_LAP_COUNT = 3
 export const DEFAULT_AI_COUNT = 3
@@ -29,7 +29,7 @@ export const GAME_MODES = Object.freeze([
     id: MODE_IDS.GRAND_PRIX,
     label: 'GRAND PRIX',
     shortLabel: 'GP',
-    description: 'Race against 3 AI opponents from the grid',
+    description: 'Race against 1–11 AI opponents from the grid',
     aiCount: 3,
     enabled: true,
     status: 'AVAILABLE',

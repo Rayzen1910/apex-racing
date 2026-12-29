@@ -54,10 +54,11 @@ export function createMainMenu(root, {
   )).join('')
 
   const gridRowsHtml = DEFAULT_GRID_ROSTER.map((slot, i) => (
-    `<div class="lobby-grid-row${slot.isPlayer ? ' is-player' : ''}">
+    `<div class="lobby-grid-row${slot.isPlayer ? ' is-player' : ''}" title="${slot.name} (${slot.code || ''}) #${slot.number ?? i + 1} — ${slot.team}">
       <span class="lobby-grid-pos">P${i + 1}</span>
       <span class="lobby-grid-dot" style="background:${toCssHex(slot.livery?.primary)}"></span>
       <span class="lobby-grid-name">${slot.name}</span>
+      <span class="lobby-grid-num">#${slot.number ?? i + 1}</span>
       <span class="lobby-grid-team">${slot.team}</span>
     </div>`
   )).join('')
@@ -263,7 +264,9 @@ export function createMainMenu(root, {
     previewGpTagEl.textContent = `${1 + selectedAiCount} CARS`
     if (gpBadgeEl) gpBadgeEl.textContent = `PLAYER + ${selectedAiCount} AI`
     for (let i = 0; i < gridRowEls.length; i++) {
-      gridRowEls[i].hidden = i > selectedAiCount
+      const active = i <= selectedAiCount
+      gridRowEls[i].hidden = !active
+      gridRowEls[i].classList.toggle('is-active', active)
     }
 
     playMetaEl.textContent = isGp
@@ -341,7 +344,11 @@ export function createMainMenu(root, {
 
   overlay.addEventListener('pointerdown', (e) => e.stopPropagation(), { signal })
   overlay.addEventListener('keydown', (e) => e.stopPropagation(), { signal })
-  overlay.addEventListener('touchmove', (e) => e.preventDefault(), { signal, passive: false })
+  overlay.addEventListener('touchmove', (e) => {
+    const scrollable = e.target?.closest?.('.lobby-grid-list, .lobby-right-panel')
+    if (scrollable && scrollable.scrollHeight > scrollable.clientHeight) return
+    e.preventDefault()
+  }, { signal, passive: false })
 
   syncUI()
 
