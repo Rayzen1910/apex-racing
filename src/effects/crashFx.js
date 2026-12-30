@@ -432,9 +432,9 @@ export function createCrashFx(scene, { qualityTier = 'medium' } = {}) {
     return { pts, geo, mat, posAttr, colAttr }
   }
 
-  const sparks = makePoints(sparksPool, sparkTex, 0.42, 0.96)
-  const smoke = makePoints(smokePool, smokeTex, 2.35, 0.56)
-  const flames = makePoints(flamePool, flameTex, 1.95, 0.92)
+  const sparks = makePoints(sparksPool, sparkTex, 0.40, 0.92)
+  const smoke = makePoints(smokePool, smokeTex, 2.05, 0.54)
+  const flames = makePoints(flamePool, flameTex, 1.15, 0.68)
   smoke.pts.renderOrder = 2
   flames.pts.renderOrder = 4
   sparks.pts.renderOrder = 5
@@ -563,13 +563,13 @@ export function createCrashFx(scene, { qualityTier = 'medium' } = {}) {
 
     const blend = budget.additiveGlow ? AdditiveBlending : NormalBlending
     sparks.mat.blending = blend
+    sparks.mat.size = budget.additiveGlow ? 0.44 : 0.34
     sparks.mat.needsUpdate = true
-    flames.mat.blending = blend
-    flames.mat.size = budget.additiveGlow ? 2.15 : 1.75
-    flames.mat.opacity = budget.additiveGlow ? 0.94 : 0.78
+    // Keep steady fire flames in NormalBlending so they never blow out into a blinding halo over the car.
+    flames.mat.blending = NormalBlending
+    flames.mat.size = budget.additiveGlow ? 1.18 : 1.02
+    flames.mat.opacity = budget.additiveGlow ? 0.68 : 0.58
     flames.mat.needsUpdate = true
-    sparks.mat.size = budget.additiveGlow ? 0.48 : 0.36
-    sparks.mat.needsUpdate = true
 
     for (let i = 0; i < flashes.length; i++) {
       flashes[i].mat.blending = blend
@@ -691,12 +691,12 @@ export function createCrashFx(scene, { qualityTier = 'medium' } = {}) {
         flashCursor = (flashCursor + 1) % flashCap
         f.active = true
         f.age = 0
-        f.life = 0.45
-        f.maxScale = budget.additiveGlow ? 5.2 : 3.6
+        f.life = 0.24
+        f.maxScale = budget.additiveGlow ? 2.6 : 2.0
         f.mesh.position.set(x, Math.max(0.9, y + 0.5), z)
-        f.mesh.scale.setScalar(0.5)
-        f.mat.color.setHex(0xfff1a8)
-        f.mat.opacity = 0.94
+        f.mesh.scale.setScalar(0.4)
+        f.mat.color.setHex(0xffd27a)
+        f.mat.opacity = 0.72
         f.mesh.visible = true
       }
       if (ringCap > 0) {
@@ -704,12 +704,12 @@ export function createCrashFx(scene, { qualityTier = 'medium' } = {}) {
         ringCursor = (ringCursor + 1) % ringCap
         r.active = true
         r.age = 0
-        r.life = 0.56
-        r.maxScale = budget.additiveGlow ? 11.0 : 7.5
+        r.life = 0.42
+        r.maxScale = budget.additiveGlow ? 6.5 : 5.0
         r.mesh.position.set(x, 0.25, z)
-        r.mesh.scale.setScalar(0.6)
+        r.mesh.scale.setScalar(0.5)
         r.mat.color.setHex(0xff9b3d)
-        r.mat.opacity = 0.9
+        r.mat.opacity = 0.65
         r.mesh.visible = true
       }
     }

@@ -42,8 +42,39 @@ const SKY_FRAG = /* glsl */ `
   uniform vec3 uSunColor;
   uniform vec3 uSunDir;
   varying vec3 vWorldDir;
+
+  float hash21(vec2 p) {
+    p = fract(p * vec2(123.34, 456.21));
+    p += dot(p, p + 45.32);
+    return fract(p.x * p.y);
+  }
+
+  float vnoise(vec2 p) {
+    vec2 i = floor(p);
+    vec2 f = fract(p);
+    f = f * f * (3.0 - 2.0 * f);
+    float a = hash21(i);
+    float b = hash21(i + vec2(1.0, 0.0));
+    float c = hash21(i + vec2(0.0, 1.0));
+    float d = hash21(i + vec2(1.0, 1.0));
+    return mix(mix(a, b, f.x), mix(c, d, f.x), f.y);
+  }
+
+  float fbm(vec2 p) {
+    float v = 0.0;
+    float a = 0.5;
+    mat2 rot = mat2(0.80, -0.60, 0.60, 0.80);
+    for (int i = 0; i < 4; i++) {
+      v += a * vnoise(p);
+      p = rot * p * 2.03 + vec2(17.1, 31.7);
+      a *= 0.5;
+    }
+    return v;
+  }
+
   void main() {
     vec3 dir = normalize(vWorldDir);
+    vec3 sunD = normalize(uSunDir);
     float h = clamp(dir.y, -1.0, 1.0);
     vec3 col;
     if (h >= 0.0) {
@@ -52,8 +83,26 @@ const SKY_FRAG = /* glsl */ `
     } else {
       col = mix(uHorizon, uGround, smoothstep(0.0, -0.35, h));
     }
-    float sunDot = max(dot(dir, normalize(uSunDir)), 0.0);
-    col += uSunColor * (pow(sunDot, 220.0) * 0.9 + pow(sunDot, 18.0) * 0.14);
+
+    float sunDot = max(dot(dir, sunD), 0.0);
+    col += uSunColor * (pow(sunDot, 220.0) * 0.85 + pow(sunDot, 18.0) * 0.14);
+
+    // Layered procedural 2D fBM clouds projected onto sky plane.
+    if (h > 0.03) {
+      vec2 cloudUv = dir.xz / (h + 0.16);
+      float c1 = fbm(cloudUv * 0.72 + vec2(2.4, -1.7));
+      float c2 = fbm(cloudUv * 1.48 - vec2(4.2, 3.1));
+      float density = smoothstep(0.47, 0.78, c1 * 0.74 + c2 * 0.26);
+      float horizonFade = smoothstep(0.03, 0.22, h) * smoothstep(0.95, 0.35, h);
+      density *= horizonFade * 0.72;
+      float silver = pow(sunDot, 6.0) * 0.38;
+      vec3 cloudShadow = mix(vec3(0.68, 0.75, 0.84), uHorizon, 0.35);
+      vec3 cloudLit = mix(vec3(0.96, 0.96, 0.98), uSunColor, 0.28 + silver);
+      float shade = clamp(fbm(cloudUv * 0.72 + sunD.xz * 0.12 + vec2(2.4, -1.7)), 0.0, 1.0);
+      vec3 cloudCol = mix(cloudLit, cloudShadow, smoothstep(0.35, 0.75, shade));
+      col = mix(col, cloudCol, density);
+    }
+
     gl_FragColor = vec4(col, 1.0);
   }
 `

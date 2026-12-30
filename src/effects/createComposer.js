@@ -110,7 +110,7 @@ export function createComposer(renderer, scene, camera, { qualityTier = 'medium'
     ultraPass = new EffectPass(
       camera,
       cinematicEffect,
-      new BloomEffect({ intensity: 0.44, luminanceThreshold: 0.86, luminanceSmoothing: 0.22, mipmapBlur: true }),
+      new BloomEffect({ intensity: 0.28, luminanceThreshold: 0.94, luminanceSmoothing: 0.20, mipmapBlur: true }),
       new BrightnessContrastEffect({ brightness: 0.01, contrast: 0.10 }),
       new HueSaturationEffect({ hue: 0, saturation: 0.13 })
     )

@@ -251,16 +251,75 @@ function createVipSignTexture(title, subtitle, accent = '#e1062c') {
 }
 
 function createSkylineFacadeTexture() {
-  return makeSignTexture(128, 256, (ctx, w, h) => {
-    ctx.fillStyle = '#182232'
+  return makeSignTexture(256, 512, (ctx, w, h) => {
+    // Architectural precast concrete & tinted curtain-wall base gradient.
+    const baseGrad = ctx.createLinearGradient(0, 0, 0, h)
+    baseGrad.addColorStop(0, '#5a6b7d')
+    baseGrad.addColorStop(0.5, '#465667')
+    baseGrad.addColorStop(1, '#313f4e')
+    ctx.fillStyle = baseGrad
     ctx.fillRect(0, 0, w, h)
-    for (let y = 10; y < h - 8; y += 14) {
-      for (let x = 8; x < w - 8; x += 14) {
-        const lit = deterministicHash(x * 7.3 + y * 13.7)
-        ctx.fillStyle = lit > 0.68 ? '#cfe8ff' : (lit > 0.35 ? '#4e7399' : '#243449')
-        ctx.fillRect(x, y, 8, 8)
+
+    // Subtle vertical concrete piers dividing the facade into structural bays.
+    ctx.fillStyle = '#67788a'
+    for (let x = 0; x < w; x += 64) {
+      ctx.fillRect(x, 0, 8, h)
+      ctx.fillStyle = '#3b4a59'
+      ctx.fillRect(x + 8, 0, 2, h)
+      ctx.fillStyle = '#67788a'
+    }
+
+    // Rooftop mechanical crown & top parapet band.
+    ctx.fillStyle = '#2d3a48'
+    ctx.fillRect(0, 0, w, 26)
+    ctx.fillStyle = '#738596'
+    ctx.fillRect(0, 26, w, 4)
+
+    // Continuous floor spandrel bands + muted reflective glass curtain-wall bays.
+    for (let y = 34; y < h - 18; y += 22) {
+      // Spandrel slab line
+      ctx.fillStyle = '#3a4958'
+      ctx.fillRect(0, y + 14, w, 8)
+      ctx.fillStyle = '#536475'
+      ctx.fillRect(0, y + 14, w, 2)
+
+      // Occasional mechanical louver floor
+      const isMech = (y === 166 || y === 342)
+      if (isMech) {
+        ctx.fillStyle = '#2c3947'
+        ctx.fillRect(10, y, w - 18, 14)
+        for (let lx = 10; lx < w - 10; lx += 8) {
+          ctx.fillStyle = '#3f5062'
+          ctx.fillRect(lx, y + 2, 4, 10)
+        }
+        continue
+      }
+
+      // Glazed horizontal ribbon windows with subtle mullions and reflection bands.
+      for (let x = 10; x < w - 8; x += 16) {
+        const bayHash = deterministicHash(x * 3.7 + y * 9.1)
+        const floorHash = deterministicHash(y * 17.3)
+        let paneCol = '#6f8ea9'
+        if (bayHash > 0.86) paneCol = '#b8cde0'      // sunlit sky reflection
+        else if (bayHash > 0.62) paneCol = '#88a4be' // cool daylight glass
+        else if (bayHash > 0.34) paneCol = '#5c7891' // muted slate glass
+        else if (bayHash < 0.08 && floorHash > 0.5) paneCol = '#d5c7a8' // rare warm office tint
+        else paneCol = '#445d75'
+
+        ctx.fillStyle = paneCol
+        ctx.fillRect(x, y, 13, 13)
+        // Top sky-reflect sheen stripe across upper glass edge
+        ctx.fillStyle = 'rgba(218, 232, 245, 0.22)'
+        ctx.fillRect(x, y, 13, 3)
+        // Subtle vertical aluminum mullion
+        ctx.fillStyle = '#2c3946'
+        ctx.fillRect(x + 13, y, 3, 13)
       }
     }
+
+    // Ground-floor podium shadow band.
+    ctx.fillStyle = '#242f3b'
+    ctx.fillRect(0, h - 18, w, 18)
   })
 }
 
@@ -2180,8 +2239,11 @@ export function createTrackAtmosphere(circuit, options = {}) {
   }
   const skylineGeo = trackGeo(new BoxGeometry(1, 1, 1))
   const skylineMesh = new InstancedMesh(skylineGeo, skylineMat, skylineList.length)
+  const crownGeo = trackGeo(new BoxGeometry(1, 1, 1))
+  const skylineCrowns = new InstancedMesh(crownGeo, skylineMat, skylineList.length)
   const antennaGeo = trackGeo(new CylinderGeometry(0.18, 0.35, 1, 5))
   const skylineAntennas = new InstancedMesh(antennaGeo, lightSteelMat, skylineList.length)
+  let crownCount = 0
   let antCount = 0
   for (let i = 0; i < skylineList.length; i++) {
     const b = skylineList[i]
@@ -2193,9 +2255,31 @@ export function createTrackAtmosphere(circuit, options = {}) {
     tmpColor.setHex(b.shade)
     skylineMesh.setColorAt(i, tmpColor)
 
+    // Stepped upper tower setback / penthouse crown on taller towers to break up boxy silhouettes
+    let topY = b.height
+    if (b.height > 44) {
+      const crownH = 8 + deterministicHash(i * 31.7) * 18
+      const crownW = b.width * (0.54 + deterministicHash(i * 13.1) * 0.22)
+      const crownD = b.depth * (0.56 + deterministicHash(i * 17.9) * 0.22)
+      const shiftX = (deterministicHash(i * 41.3) - 0.5) * (b.width - crownW) * 0.35
+      dummy.position.set(
+        b.x + Math.cos(b.yaw) * shiftX,
+        b.height + crownH * 0.5,
+        b.z - Math.sin(b.yaw) * shiftX
+      )
+      dummy.rotation.set(0, b.yaw, 0)
+      dummy.scale.set(crownW, crownH, crownD)
+      dummy.updateMatrix()
+      skylineCrowns.setMatrixAt(crownCount, dummy.matrix)
+      tmpColor.setHex(b.shade).multiplyScalar(0.92)
+      skylineCrowns.setColorAt(crownCount, tmpColor)
+      crownCount++
+      topY = b.height + crownH
+    }
+
     if (b.height > 62) {
       const antH = 12 + (i % 3) * 6
-      dummy.position.set(b.x, b.height + antH * 0.5, b.z)
+      dummy.position.set(b.x, topY + antH * 0.5, b.z)
       dummy.rotation.set(0, 0, 0)
       dummy.scale.set(1, antH, 1)
       dummy.updateMatrix()
@@ -2205,9 +2289,12 @@ export function createTrackAtmosphere(circuit, options = {}) {
   skylineMesh.count = skylineList.length
   skylineMesh.instanceMatrix.needsUpdate = true
   if (skylineMesh.instanceColor) skylineMesh.instanceColor.needsUpdate = true
+  skylineCrowns.count = crownCount
+  skylineCrowns.instanceMatrix.needsUpdate = true
+  if (skylineCrowns.instanceColor) skylineCrowns.instanceColor.needsUpdate = true
   skylineAntennas.count = antCount
   skylineAntennas.instanceMatrix.needsUpdate = true
-  skylineGroup.add(skylineMesh, skylineAntennas)
+  skylineGroup.add(skylineMesh, skylineCrowns, skylineAntennas)
   group.add(skylineGroup)
 
   // ---------------------------------------------------------------------------
