@@ -23,12 +23,13 @@ uniform float uBlurStrength;
 
 void mainUv(inout vec2 uv) {
   if (uHazeStrength > 0.0001) {
-    // Concentrate subtle thermal shimmer near the distant horizon band (lower sky / upper asphalt).
-    float band = smoothstep(0.18, 0.48, uv.y) * (1.0 - smoothstep(0.52, 0.86, uv.y));
-    float waveX = sin(uv.y * 58.0 + uTime * 7.2) * 0.6 + cos(uv.y * 34.0 - uTime * 5.1) * 0.4;
-    float waveY = sin(uv.x * 42.0 + uTime * 6.0) * 0.35;
-    uv.x += waveX * uHazeStrength * band;
-    uv.y += waveY * uHazeStrength * band * 0.45;
+    // Keep thermal shimmer ultra-subtle and tightly focused on the distant asphalt horizon only.
+    float band = smoothstep(0.40, 0.46, uv.y) * (1.0 - smoothstep(0.48, 0.55, uv.y));
+    float centerMask = 1.0 - smoothstep(0.18, 0.42, abs(uv.x - 0.5));
+    float waveX = sin(uv.y * 72.0 + uTime * 6.0) * 0.6 + cos(uv.y * 44.0 - uTime * 4.2) * 0.4;
+    float waveY = sin(uv.x * 52.0 + uTime * 5.0) * 0.25;
+    uv.x += waveX * uHazeStrength * band * centerMask;
+    uv.y += waveY * uHazeStrength * band * centerMask * 0.35;
   }
 }
 
@@ -157,7 +158,7 @@ export function createComposer(renderer, scene, camera, { qualityTier = 'medium'
       if (!cinematicEffect || !ultraPass?.enabled) return
       const u = cinematicEffect.uniforms
       u.get('uTime').value = Number(timeSec) || 0
-      u.get('uHazeStrength').value = preset.heatHaze ? 0.0022 : 0.0
+      u.get('uHazeStrength').value = preset.heatHaze ? 0.00038 : 0.0
       const align = Math.max(0, Math.min(1, Number(sunAlign) || 0))
       u.get('uGodRayStrength').value = preset.godRays ? align * 0.85 : 0.0
       const sunUv = u.get('uSunUv').value
