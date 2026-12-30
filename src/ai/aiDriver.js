@@ -92,7 +92,7 @@ export const AI_DIFFICULTY_PRESETS = Object.freeze({
     avoidRange: 27,
     offsetBlendRate: 3.25,
     blockRange: 5.2,
-    blockLatThreshold: 2.1,
+    blockLatThreshold: 3.0,
     blockThrottleCap: 0.88,
     cornerThrottleLift: 0.985,
     maxLookAhead: 42,
@@ -117,8 +117,8 @@ export const DEFAULT_AI_CONFIG = Object.freeze({
   speedDeadband: 1.5,        // m/s
   avoidLatThreshold: 4.4,    // m lateral proximity to trigger offset / block turn-in
   avoidOffset: 3.0,          // m target lateral shift (clamped inside maxSafeOffset)
-  steerSmoothRate: 12.0,     // mild steering smoothing rate (1/s)
-  launchHoldDuration: 2.5,   // s to hold staggered launch lanes after start/reset
+  steerSmoothRate: 10.0,     // softer steering smoothing in traffic (1/s)
+  launchHoldDuration: 6.0,   // s to hold staggered launch lanes through T1 on lap 1
   preferredLineOffset: 0,    // m subtle racing line preference
   stuckSpeedThreshold: 1.2,  // m/s
   stuckTimeout: 2.6,         // s before safe reset pulse
@@ -345,6 +345,11 @@ export function createAiDriver(circuit, overrides = {}) {
     const kNear = curvature[idx]
     const kAhead = curvature[(idx + 2) % n]
     const cornerK = kNear > kAhead ? kNear : kAhead
+    let blockLeft = false
+    let blockRight = false
+    let leadIdx = -1
+    // Keep a staggered racing line through corners when traffic is near so the pack
+    // does not all converge on the centerline at corner entry (lap-1 Turn 1 pileup).
     const cornerFade = inLaunchHold ? 1 : clamp(1 - (cornerK - 0.008) / 0.012, 0, 1)
     let desiredOffset = cfg.preferredLineOffset * cornerFade
     let blockBrake = 0
@@ -355,17 +360,14 @@ export function createAiDriver(circuit, overrides = {}) {
       const aiLatOnTrack = (x - tp0.x) * tp0.nx + (z - tp0.z) * tp0.nz
       const sideAheadMin = -5.5
       const sideAheadMax = 4.5
-      const sideLatBuffer = 3.4
-      const passClearance = 3.6
-      const minPassSpace = 3.2
-      const dynBlockRange = Math.min(24, Math.max(cfg.blockRange, 8.5 + Math.max(0, speed) * 0.22))
+      const sideLatBuffer = 4.2
+      const passClearance = 3.8
+      const minPassSpace = 3.4
+      const dynBlockRange = Math.max(cfg.blockRange, 8.5 + Math.max(0, speed) * 0.30)
       const dynAvoidRange = Math.max(cfg.avoidRange, dynBlockRange + 4.0)
       const baseBlockSpan = Math.max(0.5, cfg.blockRange - 0.5)
       const dynBlockSpan = Math.max(1.0, dynBlockRange - 0.5)
 
-      let blockLeft = false
-      let blockRight = false
-      let leadIdx = -1
       let leadAhead = dynAvoidRange
       let leadLat = 0
       let leadInPath = false
@@ -391,7 +393,7 @@ export function createAiDriver(circuit, overrides = {}) {
           ahead > 1.5 &&
           ahead < dynAvoidRange &&
           absLat < cfg.avoidLatThreshold &&
-          (!inLaunchHold || ahead <= 12.0)
+          (!inLaunchHold || ahead <= dynAvoidRange)
         ) {
           const inPath = absLat < cfg.blockLatThreshold
           const beats = leadIdx < 0
@@ -404,6 +406,13 @@ export function createAiDriver(circuit, overrides = {}) {
             leadLat = (r.x - tp0.x) * tp0.nx + (r.z - tp0.z) * tp0.nz
           }
         }
+      }
+
+      // When traffic is near, hold the staggered racing line through the corner instead
+      // of fading to centerline, so the pack does not converge and domino into Turn 1.
+      const trafficNear = leadIdx >= 0 || blockLeft || blockRight
+      if (trafficNear) {
+        desiredOffset = clamp(cfg.preferredLineOffset, -maxSafeOffset, maxSafeOffset)
       }
 
       // Pass 2: evaluate open passing lanes on left and right sides around the lead car.
@@ -501,31 +510,34 @@ export function createAiDriver(circuit, overrides = {}) {
         const closingKnown = Number.isFinite(rivalFwdSpeed)
         const closingSpeed = closingKnown ? (speed - rivalFwdSpeed) : speed
 
-        // Use full speed-scaled window when boxed in, high-speed, or actively closing fast;
-        // preserve clean passing throttle at moderate speed when an open lane is clear.
+        // Use full speed-scaled dynamic braking when boxed in, closing fast, at speed,
+        // or when slower/unknown-velocity traffic is directly ahead — pack safety requires
+        // early progressive braking so the field holds clean staggered lines instead of
+        // concertinaing into the car ahead at corner entry.
         const useDynRange = boxedIn
           || ahead < cfg.blockRange
           || (closingKnown && closingSpeed > 1.0)
+          || (!closingKnown && speed > 30 && ahead < dynBlockRange)
           || (!closingKnown && speed > 45)
         if (!useDynRange) continue
 
-        const activeRange = (boxedIn || (closingKnown && closingSpeed > 1.0) || (!closingKnown && speed > 45))
-          ? dynBlockRange
-          : cfg.blockRange
+        const activeRange = dynBlockRange
         if (ahead >= activeRange) continue
 
-        const span = activeRange === dynBlockRange ? dynBlockSpan : baseBlockSpan
+        const span = dynBlockSpan
         const t = clamp((activeRange - ahead) / span, 0, 1)
         const closeScale = closingKnown
           ? (ahead <= 6.5 ? clamp(Math.max(0.55, closingSpeed / 20), 0.55, 1.35) : clamp(closingSpeed / 20, 0.25, 1.35))
-          : (boxedIn || speed > 45 ? 1.1 : 1.0)
+          : (boxedIn || speed > 30 ? 1.1 : 1.0)
 
-        const bt = t > 0.18 ? (t - 0.18) / 0.82 : 0
-        const b = clamp(bt * bt * 0.95 * closeScale, 0, 1)
+        // Begin braking earlier in the dynamic window (60% instead of 18%) and build
+        // force faster so high-speed closes shed speed well before impact.
+        const bt = t > 0.30 ? (t - 0.30) / 0.70 : 0
+        const b = clamp(bt * bt * 1.25 * closeScale, 0, 1)
         if (b > blockBrake) blockBrake = b
 
         const capBase = boxedIn ? Math.min(cfg.blockThrottleCap, 0.5) : cfg.blockThrottleCap
-        const cap = (t > 0.72 || (boxedIn && t > 0.52) || (closingKnown && closingSpeed > 12 && t > 0.45))
+        const cap = (t > 0.75 || (boxedIn && t > 0.50) || (closingKnown && closingSpeed > 10 && t > 0.40))
           ? 0
           : clamp(1 - t * (1 - capBase) * Math.min(1.25, closeScale), 0, 1)
         if (cap < blockThrottleCap) blockThrottleCap = cap

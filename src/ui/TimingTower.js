@@ -1,7 +1,7 @@
 // TV-style live Broadcast Timing Tower with GPU-composited rank sliding.
 // Zero DOM reordering and zero per-frame allocations inside update().
 
-export const TIMING_ROW_HEIGHT_DESKTOP = 24
+export const TIMING_ROW_HEIGHT_DESKTOP = 20
 export const TIMING_ROW_HEIGHT_COMPACT = 17
 export const TIMING_MAX_ROWS = 12
 const FLASH_DURATION_MS = 650

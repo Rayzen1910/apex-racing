@@ -48,6 +48,16 @@ export const DAMAGE_CONFIG = Object.freeze({
   engineCutSec: 2.1,
 })
 
+// AI-only damage profile: AI survives minor side-shunts and pack rubbing that would
+// explode a player car. Only genuine hard impacts (>= 40 m/s) still explode an AI.
+// damageScale reduces minor contact damage so the pack stays clean through Turn 1.
+export const AI_DAMAGE_CONFIG = Object.freeze({
+  ...DAMAGE_CONFIG,
+  explosionImpactSpeed: 40,
+  minImpactSpeed: 3.6,
+  damageScale: 0.5,
+})
+
 // Quality-tier VFX particle and mesh caps to protect mobile FPS on low/medium.
 export const CRASH_FX_BUDGETS = Object.freeze({
   low: Object.freeze({
@@ -105,7 +115,9 @@ export function computeImpactDamage(impactSpeed, cfg = DAMAGE_CONFIG) {
   if (s < cfg.minImpactSpeed) return 0
   if (s >= cfg.explosionImpactSpeed) return cfg.maxHealth
   const excess = s - cfg.minImpactSpeed
-  return clamp(excess * 1.65 + excess * excess * 0.095, 0, cfg.maxHealth)
+  let dmg = clamp(excess * 1.65 + excess * excess * 0.095, 0, cfg.maxHealth)
+  const scale = Number.isFinite(cfg.damageScale) ? cfg.damageScale : 1
+  return clamp(dmg * scale, 0, cfg.maxHealth)
 }
 
 export function createDamageState(cfg = DAMAGE_CONFIG) {

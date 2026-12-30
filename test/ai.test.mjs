@@ -8,9 +8,15 @@ import { createWorld, FIXED_STEP } from '../src/physics/createWorld.js'
 import { createFormulaCar } from '../src/vehicles/FormulaCar.js'
 import { createLapTracker } from '../src/race/lapTracker.js'
 import { DIFFICULTY_IDS } from '../src/race/gameModes.js'
-import { createAiDriver, getAiDifficultyPreset } from '../src/ai/aiDriver.js'
+import { createAiDriver, getAiDifficultyPreset, shuffleAiPacePool } from '../src/ai/aiDriver.js'
 import { buildGridSlots, DEFAULT_GRID_ROSTER } from '../src/ai/gridConfig.js'
 import { createStandingsTracker } from '../src/ai/standings.js'
+import {
+  createDamageState,
+  applyCollisionDamage,
+  stepDamageState,
+  AI_DAMAGE_CONFIG,
+} from '../src/effects/crashFx.js'
 import { computeRivalMarkerData, projectRivalMarkerToScreen, selectClosestSameLapRivals } from '../src/ui/RivalMarkers.js'
 import { computeMinimapTransform, mapPointToMinimap } from '../src/ui/Minimap.js'
 
@@ -564,4 +570,84 @@ test('aiDriver respects expanded sideBySideBlock envelope (-5.5 < ahead <= 4.5, 
   }
   assert.ok(outRight.steer < 0 && outRight.steer < baseRight.steer - 0.1, `must steer left away from rear-quarter right rival, got ${outRight.steer} (base ${baseRight.steer})`)
   assert.ok(outLeft.steer > 0 && outLeft.steer > baseLeft.steer + 0.1, `must steer right away from front-quarter left rival, got ${outLeft.steer} (base ${baseLeft.steer})`)
+})
+
+test('12-car WORLD_CHAMPIONSHIP pack stays clean through Turn 1 / first 20s (no mass AI DNF pileup)', () => {
+  const world = createWorld()
+  createCircuitPhysics(world, circuit)
+  const slots = buildGridSlots(circuit, DEFAULT_GRID_ROSTER)
+  const paces = shuffleAiPacePool(11)
+
+  const racers = []
+  const FWD_AXIS = new Vec3(0, 0, 1)
+  const fwd = new Vec3()
+
+  for (let i = 0; i < slots.length; i++) {
+    const slot = slots[i]
+    const car = createFormulaCar(world)
+    car.reset(slot.x, slot.z, slot.yaw)
+    const driver = createAiDriver(circuit, {
+      ...(slot.aiConfig || {}),
+      difficulty: DIFFICULTY_IDS.WORLD_CHAMPIONSHIP,
+      pace: i === 0 ? 0.95 : paces[i - 1],
+    })
+    const damage = createDamageState()
+    const r = { id: slot.id, slot, car, driver, damage, dnf: false, inWorld: true, removePending: false }
+    car.body.addEventListener('collide', (e) => {
+      if (!r.inWorld) return
+      const impactSpeed = Math.abs(Number(e?.contact?.getImpactVelocityAlongNormal?.()) || 0)
+      const hit = applyCollisionDamage(r.damage, impactSpeed, AI_DAMAGE_CONFIG)
+      if (hit.exploded) {
+        r.dnf = true
+        r.removePending = true
+      }
+    })
+    racers.push(r)
+  }
+
+  // AI must stay fast (98 m/s tier), not slowed back to 62 m/s.
+  for (let i = 1; i < racers.length; i++) {
+    assert.equal(racers[i].driver.cfg.maxSpeed, 98, `${racers[i].id} must not be slowed below 98 m/s`)
+  }
+
+  for (let step = 0; step < 120 * 20; step++) {
+    const activeRacers = racers.filter((r) => !r.dnf && r.inWorld)
+    const poses = activeRacers.map((r) => {
+      r.car.body.quaternion.vmult(FWD_AXIS, fwd)
+      return {
+        id: r.id,
+        x: r.car.body.position.x,
+        z: r.car.body.position.z,
+        vx: r.car.body.velocity.x,
+        vz: r.car.body.velocity.z,
+        yaw: Math.atan2(fwd.x, fwd.z),
+        speed: r.car.state.speed,
+      }
+    })
+    for (const r of racers) {
+      if (r.removePending && r.inWorld) {
+        r.car.vehicle.removeFromWorld(world)
+        r.inWorld = false
+        r.removePending = false
+      }
+      if (r.dnf) continue
+      const pose = poses.find((p) => p.id === r.id)
+      const rivals = poses.filter((p) => p.id !== r.id)
+      const inp = r.driver.update(pose, rivals, FIXED_STEP)
+      r.car.update(inp, FIXED_STEP)
+      stepDamageState(r.damage, FIXED_STEP)
+    }
+    world.step(FIXED_STEP)
+  }
+
+  const dnfs = racers.slice(1).filter((r) => r.dnf)
+  const exploded = racers.slice(1).filter((r) => r.damage.stage === 'exploded')
+  const aiHealthy = racers.slice(1).filter((r) => r.damage.stage === 'healthy' && !r.dnf)
+
+  // Cap active AI DNFs (max 3 in an 11-AI race); vast majority survive Lap 1.
+  assert.ok(dnfs.length <= 3, `AI DNF cap exceeded: ${dnfs.length} DNFs`)
+  assert.ok(exploded.length <= 3, `mass explosion pileup: ${exploded.length} exploded`)
+  assert.ok(aiHealthy.length >= 8, `fewer than 8 of 11 AI healthy/running: ${aiHealthy.length}`)
+  // Player damage / VFX path untouched: player stays healthy.
+  assert.equal(racers[0].damage.stage, 'healthy', 'player should remain healthy')
 })

@@ -15,6 +15,7 @@ import { createTrackParticles } from './effects/trackParticles.js'
 import { createSkidmarks } from './effects/skidmarks.js'
 import {
   CRASH_STAGES,
+  AI_DAMAGE_CONFIG,
   createCrashFx,
   createDamageState,
   resetDamageState,
@@ -411,6 +412,10 @@ const activeAiRacersByCount = new Map([[0, []]])
 const aiRivalListsByCount = new Map([[0, []]])
 const activeStandingStatesByCount = new Map([[0, null]])
 
+// Cap active AI DNFs so a Turn-1 pileup cannot wipe out the field. Beyond this,
+// extra AI explosions are downgraded to heavy fire damage so the car keeps racing.
+const MAX_AI_DNFS = 3
+
 const ensureAiPool = (count) => {
   const target = Math.max(0, Math.min(maxAiCount, count))
   for (let i = aiRacers.length; i < target; i++) {
@@ -453,19 +458,32 @@ const ensureAiPool = (count) => {
       if (!racer.inWorld || inMenu || broadcastIntro.active || raceSession.state.phase !== RACE_PHASES.RUNNING) return
       const rawVel = e?.contact?.getImpactVelocityAlongNormal?.()
       const impactSpeed = Math.abs(Number(rawVel) || 0)
-      const hit = applyCollisionDamage(aiDamage, impactSpeed)
+      const hit = applyCollisionDamage(aiDamage, impactSpeed, AI_DAMAGE_CONFIG)
       if (!hit.applied) return
       readContactInfo(aiCar.body, e)
       crashFx.emitImpact(impactX, impactY, impactZ, impactNx, impactNy, impactNz, hit.impactKind, Math.min(1, impactSpeed / 26))
       aiView.triggerImpact(Math.min(1, impactSpeed / 20), impactLocalSide, impactLocalDirZ)
       if (hit.exploded) {
-        racer.dnf = true
-        racer.dnfHideTimer = 3.5
-        racer.removePending = true
-        racer.fx.medicalAlert = true
-        recordExplosionEvent(raceControl, raceSession.state.totalTime)
-        aiView.triggerExplosion()
-        engineAudio.playExplosion?.(0.55)
+        // DNF cap: spare the AI from removal once the field limit is reached so a
+        // single pileup cannot wipe out the pack. Downgrade to heavy fire damage
+        // (car keeps racing, smoking) instead of exploding.
+        const activeDnfs = aiRacers.filter((r) => r.dnf).length
+        if (activeDnfs >= MAX_AI_DNFS) {
+          aiDamage.health = Math.max(aiDamage.health, AI_DAMAGE_CONFIG.fireThreshold + 1)
+          aiDamage.stage = CRASH_STAGES.FIRE
+          aiDamage.lastImpactSpeed = impactSpeed
+          crashFx.emitImpact(impactX, impactY, impactZ, impactNx, impactNy, impactNz, 'heavy', Math.min(1, impactSpeed / 40))
+          aiView.triggerImpact(Math.min(1, impactSpeed / 20), impactLocalSide, impactLocalDirZ)
+          engineAudio.playExplosion?.(0.3)
+        } else {
+          racer.dnf = true
+          racer.dnfHideTimer = 3.5
+          racer.removePending = true
+          racer.fx.medicalAlert = true
+          recordExplosionEvent(raceControl, raceSession.state.totalTime)
+          aiView.triggerExplosion()
+          engineAudio.playExplosion?.(0.55)
+        }
       }
     })
     aiRacers.push(racer)
