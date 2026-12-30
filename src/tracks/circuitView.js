@@ -7,6 +7,7 @@ import {
   BoxGeometry,
   CylinderGeometry,
   ConeGeometry,
+  IcosahedronGeometry,
   BufferGeometry,
   Float32BufferAttribute,
   MeshLambertMaterial,
@@ -108,7 +109,7 @@ export function createCircuitView(circuit, options = {}) {
   const initialTextures = options.textureSet ?? null
 
   // 1. Grass terrain plane
-  const grassGeo = trackGeo(new PlaneGeometry(bounds.halfX * 2 + 260, bounds.halfZ * 2 + 260))
+  const grassGeo = trackGeo(new PlaneGeometry(bounds.halfX * 2 + 320, bounds.halfZ * 2 + 320))
   const grassMat = trackMat(new MeshStandardMaterial({ color: 0x3a5f3c, metalness: 0.0, roughness: 0.92 }))
   const grass = new Mesh(grassGeo, grassMat)
   grass.rotation.x = -Math.PI / 2
@@ -118,6 +119,7 @@ export function createCircuitView(circuit, options = {}) {
 
   // 2. Gravel runoff (left + right combined ribbon)
   const runoffMat = trackMat(new MeshStandardMaterial({ color: 0xb8a98a, metalness: 0.0, roughness: 0.95 }))
+  const gravelOuterMat = trackMat(new MeshStandardMaterial({ color: 0x9c8e71, metalness: 0.0, roughness: 0.98 }))
   for (const side of [-1, 1]) {
     const inner = side * (kerbOffset - 0.1)
     const outer = side * (barrierOffset + 0.5)
@@ -125,6 +127,14 @@ export function createCircuitView(circuit, options = {}) {
     const runoff = new Mesh(geo, runoffMat)
     runoff.receiveShadow = true
     group.add(runoff)
+
+    // Outer gravel / service verge depth strip behind the barrier line
+    const vergeIn = side * (barrierOffset + 0.4)
+    const vergeOut = side * (barrierOffset + 3.4)
+    const vergeGeo = trackGeo(buildRibbon(points, side > 0 ? vergeIn : vergeOut, side > 0 ? vergeOut : vergeIn, -0.004, null, 0.12))
+    const verge = new Mesh(vergeGeo, gravelOuterMat)
+    verge.receiveShadow = true
+    group.add(verge)
   }
 
   // 3. Asphalt track surface with optional Ultra-only 3-step parallax height offset feel.
@@ -244,21 +254,22 @@ export function createCircuitView(circuit, options = {}) {
     const useWeathering = Boolean(useMaps && preset.trackWeathering)
     applySurfaceMaps(grassMat, useMaps ? textureSet.get('grass') : null, 0x3a5f3c, { roughness: 0.92 })
     applySurfaceMaps(runoffMat, useMaps ? textureSet.get('gravel') : null, 0xb8a98a, { roughness: 0.95 })
+    applySurfaceMaps(gravelOuterMat, useMaps ? textureSet.get('gravel') : null, 0x9c8e71, { roughness: 0.98 })
     applySurfaceMaps(asphaltMat, useWeathering ? textureSet.get('asphalt') : null, 0x2b3038, { roughness: 0.84 })
     applySurfaceMaps(kerbMat, useWeathering ? textureSet.get('kerb') : null, 0xffffff, { roughness: 0.68, useColorMap: false })
     windUniforms.uWindStrength.value = preset.windSway ? 0.28 : 0.0
     parallaxUniforms.uParallaxScale.value = preset.parallaxMapping ? 0.012 : 0.0
     leafUniforms.uTranslucency.value = preset.leafTranslucency ? (preset.id === 'ultra' ? 0.48 : 0.34) : 0.0
     waterGroup.visible = Boolean(preset.waterRipples)
+    applyFoliageQuality(preset.id)
     atmosphere.applyQuality(preset.id)
   }
 
-  // Trackside Formula-style atmosphere (grandstands, pit complex, start lights gantry, props)
+  // Defer initial applyQuality until foliage instanced meshes exist
   const atmosphere = createTrackAtmosphere(circuit, { qualityTier: initialPreset.id })
   group.add(atmosphere.group)
-  applyQuality(initialPreset.id, initialTextures)
 
-  // 5. Start/Finish checkered line
+  // 5. Start/Finish checkered line (batched into 2 InstancedMeshes -> 2 draw calls instead of ~24)
   const sfGroup = new Group()
   sfGroup.position.set(start.x, 0.03, start.z)
   sfGroup.rotation.y = start.yaw
@@ -267,28 +278,48 @@ export function createCircuitView(circuit, options = {}) {
   const blackMat = trackMat(new MeshStandardMaterial({ color: 0x0e1116, metalness: 0.0, roughness: 0.82 }))
   const cols = Math.floor(circuit.width / 1.5)
   const startX = -((cols - 1) * 1.5) * 0.5
+  const sfWhite = []
+  const sfBlack = []
   for (let c = 0; c < cols; c++) {
     for (let r = 0; r < 2; r++) {
-      const m = new Mesh(tileGeo, (c + r) % 2 === 0 ? whiteMat : blackMat)
-      m.rotation.x = -Math.PI / 2
-      m.position.set(startX + c * 1.5, 0, (r - 0.5) * 1.5)
-      m.receiveShadow = true
-      sfGroup.add(m)
+      const pos = [startX + c * 1.5, (r - 0.5) * 1.5]
+      if ((c + r) % 2 === 0) sfWhite.push(pos)
+      else sfBlack.push(pos)
     }
+  }
+  const sfDummy = new Object3D()
+  for (const [arr, mat] of [[sfWhite, whiteMat], [sfBlack, blackMat]]) {
+    const im = new InstancedMesh(tileGeo, mat, Math.max(1, arr.length))
+    for (let i = 0; i < arr.length; i++) {
+      sfDummy.position.set(arr[i][0], 0, arr[i][1])
+      sfDummy.rotation.set(-Math.PI / 2, 0, 0)
+      sfDummy.scale.set(1, 1, 1)
+      sfDummy.updateMatrix()
+      im.setMatrixAt(i, sfDummy.matrix)
+    }
+    im.count = arr.length
+    im.receiveShadow = true
+    im.instanceMatrix.needsUpdate = true
+    sfGroup.add(im)
   }
   group.add(sfGroup)
 
-  // 6. Ordered checkpoint ground lines (subtle cyan markers)
+  // 6. Ordered checkpoint ground lines (1 InstancedMesh)
   const cpGeo = trackGeo(new PlaneGeometry(circuit.width, 0.7))
   const cpMat = trackMat(new MeshBasicMaterial({ color: 0x16c784 }))
-  for (let i = 1; i < checkpoints.length; i++) {
-    const cp = checkpoints[i]
-    const m = new Mesh(cpGeo, cpMat)
-    m.rotation.order = 'YXZ'
-    m.rotation.y = Math.atan2(cp.tx, cp.tz)
-    m.rotation.x = -Math.PI / 2
-    m.position.set(cp.x, 0.028, cp.z)
-    group.add(m)
+  if (checkpoints.length > 1) {
+    const cpMesh = new InstancedMesh(cpGeo, cpMat, checkpoints.length - 1)
+    for (let i = 1; i < checkpoints.length; i++) {
+      const cp = checkpoints[i]
+      sfDummy.position.set(cp.x, 0.028, cp.z)
+      sfDummy.rotation.order = 'YXZ'
+      sfDummy.rotation.set(-Math.PI / 2, Math.atan2(cp.tx, cp.tz), 0)
+      sfDummy.scale.set(1, 1, 1)
+      sfDummy.updateMatrix()
+      cpMesh.setMatrixAt(i - 1, sfDummy.matrix)
+    }
+    cpMesh.instanceMatrix.needsUpdate = true
+    group.add(cpMesh)
   }
 
   // 7. Instanced track barrier walls (1 draw call for all Box barriers)
@@ -313,79 +344,202 @@ export function createCircuitView(circuit, options = {}) {
   if (barrierMesh.instanceColor) barrierMesh.instanceColor.needsUpdate = true
   group.add(barrierMesh)
 
-  // 8. Instanced stylized low-poly trees around outer perimeter
-  const trunkGeo = trackGeo(new CylinderGeometry(0.4, 0.6, 4, 5))
-  const trunkMat = trackMat(new MeshLambertMaterial({ color: 0x5c4033 }))
-  const crownGeo = trackGeo(new ConeGeometry(3.2, 7.5, 6))
-  const crownMat = trackMat(new MeshLambertMaterial({ color: 0x2d5a27 }))
-  // Lightweight vertex-shader wind sway (Ultra) + backlight leaf translucency (High/Ultra).
-  crownMat.onBeforeCompile = (shader) => {
-    shader.uniforms.uWindTime = windUniforms.uWindTime
-    shader.uniforms.uWindStrength = windUniforms.uWindStrength
-    shader.uniforms.uTranslucency = leafUniforms.uTranslucency
-    shader.uniforms.uSunDir = leafUniforms.uSunDir
-    shader.vertexShader = 'uniform float uWindTime;\nuniform float uWindStrength;\nvarying vec3 vCrownViewDir;\n' + shader.vertexShader
-    shader.vertexShader = shader.vertexShader.replace(
-      '#include <begin_vertex>',
-      `#include <begin_vertex>
-      if (uWindStrength > 0.001) {
-        float h = clamp((position.y + 3.75) / 7.5, 0.0, 1.0);
-        float phase = uWindTime * 1.65;
+  // 8. Dense tier-aware instanced foliage (layered evergreens, broadleaf canopies, low bushes)
+  const applyWindAndLeafShader = (mat, heightRange = 8.0) => {
+    mat.onBeforeCompile = (shader) => {
+      shader.uniforms.uWindTime = windUniforms.uWindTime
+      shader.uniforms.uWindStrength = windUniforms.uWindStrength
+      shader.uniforms.uTranslucency = leafUniforms.uTranslucency
+      shader.uniforms.uSunDir = leafUniforms.uSunDir
+      shader.vertexShader = 'uniform float uWindTime;\nuniform float uWindStrength;\nvarying vec3 vCrownViewDir;\n' + shader.vertexShader
+      shader.vertexShader = shader.vertexShader.replace(
+        '#include <begin_vertex>',
+        `#include <begin_vertex>
+        if (uWindStrength > 0.001) {
+          float h = clamp((position.y + ${(heightRange * 0.5).toFixed(2)}) / ${heightRange.toFixed(2)}, 0.0, 1.0);
+          float phase = uWindTime * 1.65;
+          #ifdef USE_INSTANCING
+            phase += instanceMatrix[3].x * 0.07 + instanceMatrix[3].z * 0.05;
+          #endif
+          transformed.x += sin(phase) * uWindStrength * h * h;
+          transformed.z += cos(phase * 0.83) * uWindStrength * 0.6 * h * h;
+        }`
+      )
+      shader.vertexShader = shader.vertexShader.replace(
+        '#include <worldpos_vertex>',
+        `#include <worldpos_vertex>
+        vec4 cwPos = modelMatrix * vec4(transformed, 1.0);
         #ifdef USE_INSTANCING
-          phase += instanceMatrix[3].x * 0.07 + instanceMatrix[3].z * 0.05;
+          cwPos = modelMatrix * instanceMatrix * vec4(transformed, 1.0);
         #endif
-        transformed.x += sin(phase) * uWindStrength * h * h;
-        transformed.z += cos(phase * 0.83) * uWindStrength * 0.6 * h * h;
-      }`
-    )
-    shader.vertexShader = shader.vertexShader.replace(
-      '#include <worldpos_vertex>',
-      `#include <worldpos_vertex>
-      vec4 cwPos = modelMatrix * vec4(transformed, 1.0);
-      #ifdef USE_INSTANCING
-        cwPos = modelMatrix * instanceMatrix * vec4(transformed, 1.0);
-      #endif
-      vCrownViewDir = normalize(cameraPosition - cwPos.xyz);`
-    )
-    shader.fragmentShader = 'uniform float uTranslucency;\nuniform vec3 uSunDir;\nvarying vec3 vCrownViewDir;\n' + shader.fragmentShader
-    shader.fragmentShader = shader.fragmentShader.replace(
-      '#include <dithering_fragment>',
-      `if (uTranslucency > 0.001) {
-        float back = pow(max(0.0, dot(-uSunDir, normalize(vCrownViewDir))), 2.2);
-        gl_FragColor.rgb += vec3(0.28, 0.42, 0.08) * back * uTranslucency;
-      }
-      #include <dithering_fragment>`
-    )
+        vCrownViewDir = normalize(cameraPosition - cwPos.xyz);`
+      )
+      shader.fragmentShader = 'uniform float uTranslucency;\nuniform vec3 uSunDir;\nvarying vec3 vCrownViewDir;\n' + shader.fragmentShader
+      shader.fragmentShader = shader.fragmentShader.replace(
+        '#include <dithering_fragment>',
+        `if (uTranslucency > 0.001) {
+          float back = pow(max(0.0, dot(-uSunDir, normalize(vCrownViewDir))), 2.2);
+          gl_FragColor.rgb += vec3(0.28, 0.42, 0.08) * back * uTranslucency;
+        }
+        #include <dithering_fragment>`
+      )
+    }
+    mat.customProgramCacheKey = () => `apex-foliage-v2-${heightRange}`
   }
-  const treeCoords = []
-  for (let i = 0; i < points.length; i += 4) {
-    const p = points[i]
-    const side = i % 8 === 0 ? -1 : 1
-    const dist = barrierOffset + 26 + ((i * 7) % 18)
-    treeCoords.push([p.x + p.nx * dist * side, p.z + p.nz * dist * side])
-  }
-  const trunks = new InstancedMesh(trunkGeo, trunkMat, treeCoords.length)
-  const crowns = new InstancedMesh(crownGeo, crownMat, treeCoords.length)
-  for (let i = 0; i < treeCoords.length; i++) {
-    const [tx, tz] = treeCoords[i]
-    const scale = 0.8 + ((i * 13) % 5) * 0.12
-    dummy.position.set(tx, 2 * scale, tz)
-    dummy.rotation.set(0, 0, 0)
-    dummy.scale.set(scale, scale, scale)
-    dummy.updateMatrix()
-    trunks.setMatrixAt(i, dummy.matrix)
 
-    dummy.position.set(tx, 6.5 * scale, tz)
-    dummy.updateMatrix()
-    crowns.setMatrixAt(i, dummy.matrix)
+  const trunkGeo = trackGeo(new CylinderGeometry(0.35, 0.55, 3.8, 5))
+  const trunkMat = trackMat(new MeshLambertMaterial({ color: 0x5c4033 }))
+  const pineLowerGeo = trackGeo(new ConeGeometry(3.1, 4.8, 5))
+  const pineUpperGeo = trackGeo(new ConeGeometry(2.2, 4.2, 5))
+  const broadleafGeo = trackGeo(new IcosahedronGeometry(2.7, 0))
+  const bushGeo = trackGeo(new IcosahedronGeometry(1.35, 0))
+
+  const pineMat = trackMat(new MeshLambertMaterial({ color: 0xffffff }))
+  const broadleafMat = trackMat(new MeshLambertMaterial({ color: 0xffffff }))
+  const bushMat = trackMat(new MeshLambertMaterial({ color: 0xffffff }))
+  applyWindAndLeafShader(pineMat, 7.5)
+  applyWindAndLeafShader(broadleafMat, 5.4)
+  applyWindAndLeafShader(bushMat, 2.7)
+
+  const foliageHash = (seed) => {
+    const x = Math.sin(seed * 12.9898 + 78.233) * 43758.5453
+    return x - Math.floor(x)
   }
-  trunks.castShadow = true
-  trunks.receiveShadow = true
-  crowns.castShadow = true
-  crowns.receiveShadow = true
-  trunks.instanceMatrix.needsUpdate = true
-  crowns.instanceMatrix.needsUpdate = true
-  group.add(trunks, crowns)
+  const minDistToTrack = (x, z) => {
+    let bestSq = Infinity
+    for (let i = 0; i < points.length; i++) {
+      const dx = x - points[i].x
+      const dz = z - points[i].z
+      const dSq = dx * dx + dz * dz
+      if (dSq < bestSq) bestSq = dSq
+    }
+    return Math.sqrt(bestSq)
+  }
+
+  const evergreenSpots = []
+  const broadleafSpots = []
+  const bushSpots = []
+
+  // Trackside & foothill clusters
+  for (let i = 0; i < points.length; i += 2) {
+    const p = points[i]
+    for (const side of [-1, 1]) {
+      const h0 = foliageHash(i * 17.3 + side * 9.1)
+      const h1 = foliageHash(i * 31.7 + side * 4.3)
+      const dist = barrierOffset + 22 + h0 * 52
+      const tx = p.x + p.nx * dist * side
+      const tz = p.z + p.nz * dist * side
+      if (minDistToTrack(tx, tz) < barrierOffset + 18) continue
+      const scale = 0.78 + h1 * 0.58
+      if (h0 < 0.54) {
+        evergreenSpots.push({ x: tx, z: tz, scale, tint: h1 > 0.5 ? 0x265327 : 0x2f6430 })
+      } else {
+        broadleafSpots.push({ x: tx, z: tz, scale, tint: h1 > 0.5 ? 0x3b7231 : 0x4b7f36 })
+      }
+      if (h1 > 0.25) {
+        const bDist = barrierOffset + 14 + h1 * 18
+        const bx = p.x + p.nx * bDist * side
+        const bz = p.z + p.nz * bDist * side
+        if (minDistToTrack(bx, bz) >= barrierOffset + 10) {
+          bushSpots.push({ x: bx, z: bz, scale: 0.75 + h0 * 0.65, tint: h0 > 0.5 ? 0x35622b : 0x4a7838 })
+        }
+      }
+    }
+  }
+
+  // Infield islands & outer hill groves
+  const outerRingCount = 180
+  const safeR = Math.max(bounds.halfX, bounds.halfZ) + 42
+  for (let i = 0; i < outerRingCount; i++) {
+    const h0 = foliageHash(i * 43.1 + 1.7)
+    const h1 = foliageHash(i * 67.9 + 3.2)
+    const ang = (i / outerRingCount) * Math.PI * 2 + (h0 - 0.5) * 0.08
+    const r = safeR + h1 * 210
+    const tx = bounds.centerX + Math.cos(ang) * r
+    const tz = bounds.centerZ + Math.sin(ang) * r
+    if (minDistToTrack(tx, tz) < barrierOffset + 22) continue
+    const scale = 0.9 + h0 * 0.75
+    if (i % 3 !== 0) {
+      evergreenSpots.push({ x: tx, z: tz, scale, tint: h1 > 0.5 ? 0x244e25 : 0x2d5b2b })
+    } else {
+      broadleafSpots.push({ x: tx, z: tz, scale, tint: h1 > 0.5 ? 0x3e6f33 : 0x52823a })
+    }
+  }
+
+  const totalTrees = evergreenSpots.length + broadleafSpots.length
+  const trunks = new InstancedMesh(trunkGeo, trunkMat, Math.max(1, totalTrees))
+  const pineLowers = new InstancedMesh(pineLowerGeo, pineMat, Math.max(1, evergreenSpots.length))
+  const pineUppers = new InstancedMesh(pineUpperGeo, pineMat, Math.max(1, evergreenSpots.length))
+  const broadleafCrowns = new InstancedMesh(broadleafGeo, broadleafMat, Math.max(1, broadleafSpots.length))
+  const bushes = new InstancedMesh(bushGeo, bushMat, Math.max(1, bushSpots.length))
+  const foliageColor = new Color()
+
+  let trunkIdx = 0
+  for (let i = 0; i < evergreenSpots.length; i++) {
+    const e = evergreenSpots[i]
+    dummy.position.set(e.x, 1.8 * e.scale, e.z)
+    dummy.rotation.set(0, (i * 1.1) % (Math.PI * 2), 0)
+    dummy.scale.set(e.scale, e.scale, e.scale)
+    dummy.updateMatrix()
+    trunks.setMatrixAt(trunkIdx++, dummy.matrix)
+
+    dummy.position.set(e.x, 4.6 * e.scale, e.z)
+    dummy.updateMatrix()
+    pineLowers.setMatrixAt(i, dummy.matrix)
+
+    dummy.position.set(e.x, 7.1 * e.scale, e.z)
+    dummy.updateMatrix()
+    pineUppers.setMatrixAt(i, dummy.matrix)
+
+    foliageColor.setHex(e.tint)
+    pineLowers.setColorAt(i, foliageColor)
+    pineUppers.setColorAt(i, foliageColor)
+  }
+  for (let i = 0; i < broadleafSpots.length; i++) {
+    const b = broadleafSpots[i]
+    dummy.position.set(b.x, 1.8 * b.scale, b.z)
+    dummy.rotation.set(0, (i * 0.9) % (Math.PI * 2), 0)
+    dummy.scale.set(b.scale, b.scale, b.scale)
+    dummy.updateMatrix()
+    trunks.setMatrixAt(trunkIdx++, dummy.matrix)
+
+    dummy.position.set(b.x, 4.8 * b.scale, b.z)
+    dummy.scale.set(b.scale * 1.08, b.scale * 0.85, b.scale * 1.08)
+    dummy.updateMatrix()
+    broadleafCrowns.setMatrixAt(i, dummy.matrix)
+    foliageColor.setHex(b.tint)
+    broadleafCrowns.setColorAt(i, foliageColor)
+  }
+  for (let i = 0; i < bushSpots.length; i++) {
+    const b = bushSpots[i]
+    dummy.position.set(b.x, 0.7 * b.scale, b.z)
+    dummy.rotation.set(0, (i * 1.7) % (Math.PI * 2), 0)
+    dummy.scale.set(b.scale * 1.25, b.scale * 0.72, b.scale * 1.25)
+    dummy.updateMatrix()
+    bushes.setMatrixAt(i, dummy.matrix)
+    foliageColor.setHex(b.tint)
+    bushes.setColorAt(i, foliageColor)
+  }
+  for (const im of [trunks, pineLowers, pineUppers, broadleafCrowns, bushes]) {
+    im.castShadow = true
+    im.receiveShadow = true
+    im.instanceMatrix.needsUpdate = true
+    if (im.instanceColor) im.instanceColor.needsUpdate = true
+  }
+  group.add(trunks, pineLowers, pineUppers, broadleafCrowns, bushes)
+
+  function applyFoliageQuality(tier) {
+    const scaleByTier = tier === 'low' ? 0.22 : (tier === 'medium' ? 0.58 : (tier === 'high' ? 0.88 : 1.0))
+    const eCount = Math.round(evergreenSpots.length * scaleByTier)
+    const bCount = Math.round(broadleafSpots.length * scaleByTier)
+    const sCount = Math.round(bushSpots.length * scaleByTier)
+    pineLowers.count = eCount
+    pineUppers.count = eCount
+    broadleafCrowns.count = bCount
+    bushes.count = sCount
+    trunks.count = eCount + bCount
+  }
+  applyQuality(initialPreset.id, initialTextures)
 
   return {
     group,

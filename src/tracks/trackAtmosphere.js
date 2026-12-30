@@ -7,6 +7,8 @@ import {
   CylinderGeometry,
   PlaneGeometry,
   ConeGeometry,
+  TorusGeometry,
+  IcosahedronGeometry,
   BufferGeometry,
   Float32BufferAttribute,
   MeshLambertMaterial,
@@ -225,6 +227,63 @@ function createRailingBannerTexture(info) {
     ctx.textAlign = 'center'
     ctx.textBaseline = 'middle'
     ctx.fillText(`${info.team}  •  ${info.slogan}`, w * 0.5, h * 0.53)
+  })
+}
+
+function createVipSignTexture(title, subtitle, accent = '#e1062c') {
+  return makeSignTexture(256, 48, (ctx, w, h) => {
+    ctx.fillStyle = '#0e1116'
+    ctx.fillRect(0, 0, w, h)
+    ctx.fillStyle = accent
+    ctx.fillRect(0, 0, w, 5)
+    ctx.fillRect(0, h - 5, w, 5)
+    ctx.fillStyle = '#f8fafc'
+    ctx.font = subtitle ? 'bold 18px system-ui, -apple-system, sans-serif' : 'bold 22px system-ui, -apple-system, sans-serif'
+    ctx.textAlign = 'center'
+    ctx.textBaseline = 'middle'
+    ctx.fillText(title, w * 0.5, subtitle ? 18 : h * 0.52)
+    if (subtitle) {
+      ctx.fillStyle = accent
+      ctx.font = 'bold 11px system-ui, -apple-system, sans-serif'
+      ctx.fillText(subtitle, w * 0.5, 35)
+    }
+  })
+}
+
+function createSkylineFacadeTexture() {
+  return makeSignTexture(128, 256, (ctx, w, h) => {
+    ctx.fillStyle = '#182232'
+    ctx.fillRect(0, 0, w, h)
+    for (let y = 10; y < h - 8; y += 14) {
+      for (let x = 8; x < w - 8; x += 14) {
+        const lit = deterministicHash(x * 7.3 + y * 13.7)
+        ctx.fillStyle = lit > 0.68 ? '#cfe8ff' : (lit > 0.35 ? '#4e7399' : '#243449')
+        ctx.fillRect(x, y, 8, 8)
+      }
+    }
+  })
+}
+
+function createCatchFenceTexture() {
+  return makeSignTexture(128, 128, (ctx, w, h) => {
+    ctx.clearRect(0, 0, w, h)
+    ctx.strokeStyle = 'rgba(203, 213, 225, 0.55)'
+    ctx.lineWidth = 2
+    for (let x = 0; x <= w; x += 16) {
+      ctx.beginPath()
+      ctx.moveTo(x, 0)
+      ctx.lineTo(x, h)
+      ctx.stroke()
+    }
+    for (let y = 0; y <= h; y += 16) {
+      ctx.beginPath()
+      ctx.moveTo(0, y)
+      ctx.lineTo(w, y)
+      ctx.stroke()
+    }
+    ctx.fillStyle = 'rgba(148, 163, 184, 0.72)'
+    ctx.fillRect(0, 0, w, 4)
+    ctx.fillRect(0, h - 4, w, 4)
   })
 }
 
@@ -697,8 +756,14 @@ export function createTrackAtmosphere(circuit, options = {}) {
   const flashPositions = []
   const flashSeeds = []
 
-  // Shared unit BoxGeometry scaled per grandstand element to minimize GPU buffers
+  // Shared unit BoxGeometry + batched grandstand matrices (consolidates ~300 stand meshes -> ~5 InstancedMeshes)
   const unitBoxGeo = trackGeo(new BoxGeometry(1, 1, 1))
+  const standConcreteTransforms = []
+  const standDarkTransforms = []
+  const standStairTransforms = []
+  const standRoofTransforms = []
+  const standRailTransforms = []
+  const standAccentTransforms = []
   const tierStepDepth = 1.6
   const tierStepHeight = 0.84
   const baseElevation = 0.8
@@ -707,19 +772,27 @@ export function createTrackAtmosphere(circuit, options = {}) {
 
   for (let gsIdx = 0; gsIdx < layout.grandstands.length; gsIdx++) {
     const gs = layout.grandstands[gsIdx]
-    const standGroup = new Group()
-    standGroup.position.set(gs.x, 0, gs.z)
-    standGroup.rotation.y = gs.yaw
-
     const lowerDepth = gs.tiers * tierStepDepth
     const lowerHeight = baseElevation + gs.tiers * tierStepHeight
     const upperTiers = gs.twoTier ? gs.upperTiers : 0
     const upperHeight = upperTiers * tierStepHeight
     const totalHeight = gs.twoTier ? lowerHeight + 2.4 + upperHeight : lowerHeight
-    const accentMat = trackMat(new MeshLambertMaterial({ color: gs.accentColor }))
 
     const cosY = Math.cos(gs.yaw)
     const sinY = Math.sin(gs.yaw)
+    const pushStandPart = (list, lx, ly, lz, sx, sy, sz, rx = 0, color = 0xffffff) => {
+      list.push({
+        x: gs.x + lx * cosY + lz * sinY,
+        y: ly,
+        z: gs.z - lx * sinY + lz * cosY,
+        rx,
+        ry: gs.yaw,
+        sx,
+        sy,
+        sz,
+        color,
+      })
+    }
     const aisleOffsets = gs.width > 30 ? [-10, 0, 10] : [-5.5, 5.5]
 
     // Build horizontal seating bays between stair aisles
@@ -739,19 +812,17 @@ export function createTrackAtmosphere(circuit, options = {}) {
     }
 
     // Back wall spanning full height
-    const backWall = new Mesh(unitBoxGeo, concreteMat)
-    backWall.scale.set(gs.width, totalHeight + 3.2, 0.75)
-    backWall.position.set(0, (totalHeight + 3.2) * 0.5, -lowerDepth * 0.5 - 0.35)
-    standGroup.add(backWall)
+    pushStandPart(standConcreteTransforms, 0, (totalHeight + 3.2) * 0.5, -lowerDepth * 0.5 - 0.35, gs.width, totalHeight + 3.2, 0.75)
 
     const addSeatingRows = (tierCount, startElev, zStartOffset, blockIdxBase) => {
       for (let t = 0; t < tierCount; t++) {
         const y = startElev + (t + 1) * tierStepHeight
         const z = zStartOffset - (t + 0.5) * tierStepDepth
-        const stepMesh = new Mesh(unitBoxGeo, t % 2 === 0 ? concreteMat : darkSteelMat)
-        stepMesh.scale.set(gs.width, tierStepHeight, tierStepDepth)
-        stepMesh.position.set(0, y - tierStepHeight * 0.5, z)
-        standGroup.add(stepMesh)
+        pushStandPart(
+          t % 2 === 0 ? standConcreteTransforms : standDarkTransforms,
+          0, y - tierStepHeight * 0.5, z,
+          gs.width, tierStepHeight, tierStepDepth
+        )
 
         for (let b = 0; b < bays.length; b++) {
           const bay = bays[b]
@@ -848,26 +919,15 @@ export function createTrackAtmosphere(circuit, options = {}) {
     }
 
     // Lower deck solid base block + seating tiers
-    const baseFill = new Mesh(unitBoxGeo, concreteMat)
-    baseFill.scale.set(gs.width, baseElevation, lowerDepth)
-    baseFill.position.set(0, baseElevation * 0.5, 0)
-    standGroup.add(baseFill)
+    pushStandPart(standConcreteTransforms, 0, baseElevation * 0.5, 0, gs.width, baseElevation, lowerDepth)
     addSeatingRows(gs.tiers, baseElevation, lowerDepth * 0.5, 0)
 
     // Upper concourse balcony & second tier (main pit grandstand)
     if (gs.twoTier && upperTiers > 0) {
       const upperDeckY = lowerHeight + 2.2
       const upperDeckDepth = upperTiers * tierStepDepth + 1.2
-      const balcony = new Mesh(unitBoxGeo, darkSteelMat)
-      balcony.scale.set(gs.width + 0.8, 0.55, upperDeckDepth)
-      balcony.position.set(0, upperDeckY - 0.28, -lowerDepth * 0.5 + upperDeckDepth * 0.5)
-      standGroup.add(balcony)
-
-      const midFascia = new Mesh(unitBoxGeo, accentMat)
-      midFascia.scale.set(gs.width + 0.9, 0.52, 0.32)
-      midFascia.position.set(0, upperDeckY - 0.22, -lowerDepth * 0.5 + upperDeckDepth + 0.08)
-      standGroup.add(midFascia)
-
+      pushStandPart(standDarkTransforms, 0, upperDeckY - 0.28, -lowerDepth * 0.5 + upperDeckDepth * 0.5, gs.width + 0.8, 0.55, upperDeckDepth)
+      pushStandPart(standAccentTransforms, 0, upperDeckY - 0.22, -lowerDepth * 0.5 + upperDeckDepth + 0.08, gs.width + 0.9, 0.52, 0.32, 0, gs.accentColor)
       addSeatingRows(upperTiers, upperDeckY, -lowerDepth * 0.5 + upperTiers * tierStepDepth, 1)
     }
 
@@ -875,30 +935,15 @@ export function createTrackAtmosphere(circuit, options = {}) {
     const aisleLen = Math.hypot(lowerDepth, gs.tiers * tierStepHeight)
     const aisleAngle = Math.atan2(gs.tiers * tierStepHeight, lowerDepth)
     for (let a = 0; a < aisleOffsets.length; a++) {
-      const aisle = new Mesh(unitBoxGeo, stairMat)
-      aisle.scale.set(1.05, 0.2, aisleLen)
-      aisle.position.set(aisleOffsets[a], baseElevation + gs.tiers * tierStepHeight * 0.5 + 0.12, 0)
-      aisle.rotation.x = aisleAngle
-      standGroup.add(aisle)
+      pushStandPart(standStairTransforms, aisleOffsets[a], baseElevation + gs.tiers * tierStepHeight * 0.5 + 0.12, 0, 1.05, 0.2, aisleLen, aisleAngle)
     }
 
     // Cantilevered overhanging roof + motorsport accent fascia
-    const roof = new Mesh(unitBoxGeo, roofMat)
-    roof.scale.set(gs.width + 1.6, 0.5, lowerDepth + 3.8)
-    roof.position.set(0, totalHeight + 3.3, 1.1)
-    roof.rotation.x = 0.08
-    standGroup.add(roof)
-
-    const fascia = new Mesh(unitBoxGeo, accentMat)
-    fascia.scale.set(gs.width + 1.7, 0.72, 0.38)
-    fascia.position.set(0, totalHeight + 2.85, lowerDepth * 0.5 + 2.75)
-    standGroup.add(fascia)
+    pushStandPart(standRoofTransforms, 0, totalHeight + 3.3, 1.1, gs.width + 1.6, 0.5, lowerDepth + 3.8, 0.08)
+    pushStandPart(standAccentTransforms, 0, totalHeight + 2.85, lowerDepth * 0.5 + 2.75, gs.width + 1.7, 0.72, 0.38, 0, gs.accentColor)
 
     // Front safety railing bar + hanging banner slots along main & corner grandstands
-    const rail = new Mesh(unitBoxGeo, lightSteelMat)
-    rail.scale.set(gs.width, 0.2, 0.2)
-    rail.position.set(0, baseElevation + 0.9, lowerDepth * 0.5)
-    standGroup.add(rail)
+    pushStandPart(standRailTransforms, 0, baseElevation + 0.9, lowerDepth * 0.5, gs.width, 0.2, 0.2)
 
     const bannerSlots = Math.max(1, Math.floor(gs.width / 10.5))
     const bannerW = Math.min(9.2, (gs.width - 1.2) / bannerSlots - 0.5)
@@ -929,9 +974,37 @@ export function createTrackAtmosphere(circuit, options = {}) {
         yaw: gs.yaw,
       })
     }
-
-    group.add(standGroup)
   }
+
+  const buildStandBatch = (transforms, mat, useColor = false) => {
+    if (transforms.length === 0) return
+    const im = new InstancedMesh(unitBoxGeo, mat, transforms.length)
+    for (let i = 0; i < transforms.length; i++) {
+      const tr = transforms[i]
+      dummy.position.set(tr.x, tr.y, tr.z)
+      dummy.rotation.order = 'YXZ'
+      dummy.rotation.set(tr.rx, tr.ry, 0)
+      dummy.scale.set(tr.sx, tr.sy, tr.sz)
+      dummy.updateMatrix()
+      im.setMatrixAt(i, dummy.matrix)
+      if (useColor) {
+        tmpColor.setHex(tr.color)
+        im.setColorAt(i, tmpColor)
+      }
+    }
+    dummy.rotation.order = 'XYZ'
+    im.count = transforms.length
+    im.instanceMatrix.needsUpdate = true
+    if (useColor && im.instanceColor) im.instanceColor.needsUpdate = true
+    group.add(im)
+  }
+  const standAccentMat = trackMat(new MeshLambertMaterial({ color: 0xffffff }))
+  buildStandBatch(standConcreteTransforms, concreteMat)
+  buildStandBatch(standDarkTransforms, darkSteelMat)
+  buildStandBatch(standStairTransforms, stairMat)
+  buildStandBatch(standRoofTransforms, roofMat)
+  buildStandBatch(standRailTransforms, lightSteelMat)
+  buildStandBatch(standAccentTransforms, standAccentMat, true)
 
   // Instanced steel support trusses
   const trussGeo = trackGeo(new BoxGeometry(0.45, 1, 0.55))
@@ -1318,11 +1391,23 @@ export function createTrackAtmosphere(circuit, options = {}) {
   pitGroup.position.set(building.x, 0, building.z)
   pitGroup.rotation.y = building.yaw
 
-  // Main building body
+  // Main building body (multi-story Pit Garage + VIP Paddock complex)
   const pitBodyGeo = trackGeo(new BoxGeometry(building.length, building.height, building.depth))
   const pitBody = new Mesh(pitBodyGeo, darkSteelMat)
   pitBody.position.set(0, building.height * 0.5, 0)
   pitGroup.add(pitBody)
+
+  // Upper hospitality terrace deck & awning overhang
+  const pitDeckGeo = trackGeo(new BoxGeometry(building.length + 1.4, 0.42, 3.6))
+  const pitDeck = new Mesh(pitDeckGeo, concreteMat)
+  pitDeck.position.set(0, 5.2, building.depth * 0.5 + 1.7)
+  pitGroup.add(pitDeck)
+
+  const pitAwningGeo = trackGeo(new BoxGeometry(building.length + 1.2, 0.28, 3.8))
+  const pitAwning = new Mesh(pitAwningGeo, redAccentMat)
+  pitAwning.position.set(0, 4.95, building.depth * 0.5 + 1.8)
+  pitAwning.rotation.x = 0.08
+  pitGroup.add(pitAwning)
 
   // Cantilevered upper-deck roof overhang
   const pitRoofGeo = trackGeo(new BoxGeometry(building.length + 2.2, 0.65, building.depth + 3.0))
@@ -1330,26 +1415,55 @@ export function createTrackAtmosphere(circuit, options = {}) {
   pitRoof.position.set(0, building.height + 0.32, 0.9)
   pitGroup.add(pitRoof)
 
-  // Rooftop parapet accent trim
+  // Rooftop parapet accent trim + antennas
   const parapetGeo = trackGeo(new BoxGeometry(building.length + 2.3, 0.58, 0.35))
   const parapet = new Mesh(parapetGeo, redAccentMat)
   parapet.position.set(0, building.height + 0.85, building.depth * 0.5 + 2.25)
   pitGroup.add(parapet)
 
+  const pitAntennaGeo = trackGeo(new CylinderGeometry(0.05, 0.1, 4.2, 5))
+  const pitAntennas = new InstancedMesh(pitAntennaGeo, lightSteelMat, 4)
+  for (let i = 0; i < 4; i++) {
+    dummy.position.set(-building.length * 0.36 + i * (building.length * 0.24), building.height + 2.75, -building.depth * 0.25)
+    dummy.rotation.set(0, 0, 0)
+    dummy.scale.set(1, 1, 1)
+    dummy.updateMatrix()
+    pitAntennas.setMatrixAt(i, dummy.matrix)
+  }
+  pitAntennas.instanceMatrix.needsUpdate = true
+  pitGroup.add(pitAntennas)
+
+  // Fictional rooftop/fascia signs: APEX CIRCUIT, PADDOCK CLUB, RACE CONTROL
+  const signConfigs = [
+    { title: 'APEX CIRCUIT', sub: 'GRADE 1 INTERNATIONAL', accent: '#e1062c', x: -building.length * 0.28, w: 17.5, h: 2.3, y: building.height + 2.1 },
+    { title: 'PADDOCK CLUB', sub: 'VIP HOSPITALITY TERRACE', accent: '#f59e0b', x: 0, w: 19.0, h: 2.5, y: building.height + 2.2 },
+    { title: 'RACE CONTROL', sub: 'TIMING & TELEMETRY', accent: '#16c784', x: building.length * 0.28, w: 17.5, h: 2.3, y: building.height + 2.1 },
+  ]
+  const pitSignGeo = trackGeo(new PlaneGeometry(1, 1))
+  for (let i = 0; i < signConfigs.length; i++) {
+    const sc = signConfigs[i]
+    const sTex = trackTex(createVipSignTexture(sc.title, sc.sub, sc.accent))
+    const sMat = trackMat(new MeshBasicMaterial({ map: sTex, side: DoubleSide }))
+    const sMesh = new Mesh(pitSignGeo, sMat)
+    sMesh.scale.set(sc.w, sc.h, 1)
+    sMesh.position.set(sc.x, sc.y, building.depth * 0.5 + 2.15)
+    pitGroup.add(sMesh)
+  }
+
   // Upper-deck hospitality glass suites (gated on medium+ for mobile perf)
   const glassBandMat = trackMat(new MeshStandardMaterial({
     color: 0x0f172a,
     emissive: 0x1e3a5f,
-    emissiveIntensity: 0.35,
-    metalness: 0.55,
-    roughness: 0.18,
+    emissiveIntensity: 0.45,
+    metalness: 0.72,
+    roughness: 0.14,
   }))
-  const glassBandGeo = trackGeo(new BoxGeometry(building.length - 1.6, 2.5, 0.24))
+  const glassBandGeo = trackGeo(new BoxGeometry(building.length - 1.6, 2.7, 0.24))
   const glassBand = new Mesh(glassBandGeo, glassBandMat)
-  glassBand.position.set(0, building.height - 2.15, building.depth * 0.5 + 0.14)
+  glassBand.position.set(0, building.height - 2.0, building.depth * 0.5 + 0.14)
   pitGroup.add(glassBand)
 
-  // 10 fictional team-colored garage bays along front facade
+  // 10 fictional team-colored garage bays along front facade (1 draw call via 2x5 texture atlas? keep 10 or batch; wait - check draw calls!)
   const bayCount = Math.min(building.bays, TEAM_GARAGE_BAYS.length)
   const bayWidth = (building.length - 3.6) / bayCount
   const bayGeo = trackGeo(new PlaneGeometry(bayWidth - 0.55, 4.4))
@@ -1450,47 +1564,53 @@ export function createTrackAtmosphere(circuit, options = {}) {
   group.add(speedSignGroup)
 
   // ---------------------------------------------------------------------------
-  // 3. Painted starting grid bracket markings & pole-position marker
+  // 3. Painted starting grid bracket markings & pole-position marker (batched into 2 InstancedMeshes)
   // ---------------------------------------------------------------------------
   const gridDecalGroup = new Group()
   const bracketMat = trackMat(new MeshBasicMaterial({ color: 0xf8fafc }))
   const poleMat = trackMat(new MeshBasicMaterial({ color: 0xe1062c }))
   const lineH = 0.025
   const yDecal = 0.032
+  const whiteBrackets = []
+  const redBrackets = []
   for (let i = 0; i < layout.startingGrid.length; i++) {
     const slot = layout.startingGrid[i]
-    const slotG = new Group()
-    slotG.position.set(slot.x, yDecal, slot.z)
-    slotG.rotation.y = slot.yaw
-
     const halfW = slot.boxWidth * 0.5
     const t = slot.bracketThickness
-    const useMat = slot.isPole ? poleMat : bracketMat
-
-    // Front stop bar
-    const frontGeo = trackGeo(new BoxGeometry(slot.boxWidth + t, lineH, t))
-    const frontBar = new Mesh(frontGeo, useMat)
-    frontBar.position.set(0, 0, slot.boxLength * 0.5)
-    slotG.add(frontBar)
-
-    // Left & right bracket arms pointing backward
-    const sideGeo = trackGeo(new BoxGeometry(t, lineH, slot.boxLength * 0.55))
-    const leftArm = new Mesh(sideGeo, bracketMat)
-    leftArm.position.set(-halfW, 0, slot.boxLength * 0.22)
-    const rightArm = new Mesh(sideGeo, bracketMat)
-    rightArm.position.set(halfW, 0, slot.boxLength * 0.22)
-    slotG.add(leftArm, rightArm)
-
-    // Pole-position chevron marker bar
-    if (slot.isPole) {
-      const poleBarGeo = trackGeo(new BoxGeometry(slot.boxWidth * 0.72, lineH, 0.38))
-      const poleBar = new Mesh(poleBarGeo, poleMat)
-      poleBar.position.set(0, 0.002, slot.boxLength * 0.5 + 0.55)
-      slotG.add(poleBar)
+    const cosY = Math.cos(slot.yaw)
+    const sinY = Math.sin(slot.yaw)
+    const pushPart = (arr, lx, ly, lz, sx, sy, sz) => {
+      arr.push({
+        x: slot.x + lx * cosY + lz * sinY,
+        y: yDecal + ly,
+        z: slot.z - lx * sinY + lz * cosY,
+        yaw: slot.yaw,
+        sx, sy, sz,
+      })
     }
-
-    gridDecalGroup.add(slotG)
+    pushPart(slot.isPole ? redBrackets : whiteBrackets, 0, 0, slot.boxLength * 0.5, slot.boxWidth + t, lineH, t)
+    pushPart(whiteBrackets, -halfW, 0, slot.boxLength * 0.22, t, lineH, slot.boxLength * 0.55)
+    pushPart(whiteBrackets, halfW, 0, slot.boxLength * 0.22, t, lineH, slot.boxLength * 0.55)
+    if (slot.isPole) {
+      pushPart(redBrackets, 0, 0.002, slot.boxLength * 0.5 + 0.55, slot.boxWidth * 0.72, lineH, 0.38)
+    }
   }
+  const buildBracketBatch = (arr, mat) => {
+    if (arr.length === 0) return
+    const im = new InstancedMesh(unitBoxGeo, mat, arr.length)
+    for (let i = 0; i < arr.length; i++) {
+      const b = arr[i]
+      dummy.position.set(b.x, b.y, b.z)
+      dummy.rotation.set(0, b.yaw, 0)
+      dummy.scale.set(b.sx, b.sy, b.sz)
+      dummy.updateMatrix()
+      im.setMatrixAt(i, dummy.matrix)
+    }
+    im.instanceMatrix.needsUpdate = true
+    gridDecalGroup.add(im)
+  }
+  buildBracketBatch(whiteBrackets, bracketMat)
+  buildBracketBatch(redBrackets, poleMat)
   group.add(gridDecalGroup)
 
   // ---------------------------------------------------------------------------
@@ -1599,70 +1719,115 @@ export function createTrackAtmosphere(circuit, options = {}) {
   group.add(repeaterGroup)
 
   // ---------------------------------------------------------------------------
-  // 5. Giant trackside LED timing screens (CanvasTexture updated only on change)
+  // 5. Giant trackside LED timing screens (batched posts/housings + crisp CanvasTexture faces)
   // ---------------------------------------------------------------------------
   const ledBundle = createLedScreenCanvas()
   trackTex(ledBundle.tex)
   const ledScreenMat = trackMat(new MeshBasicMaterial({ map: ledBundle.tex }))
-  const ledFallbackMat = trackMat(new MeshBasicMaterial({ color: 0x0f172a }))
+  const ledFallbackMat = trackMat(new MeshBasicMaterial({ color: 0x1e293b }))
   const ledFaceMeshes = []
   const ledScreensGroup = new Group()
-  for (let i = 0; i < layout.ledScreens.length; i++) {
-    const sc = layout.ledScreens[i]
-    const scG = new Group()
-    scG.position.set(sc.x, 0, sc.z)
-    scG.rotation.y = sc.yaw
-    const postGeo = trackGeo(new BoxGeometry(0.55, sc.elevation, 0.55))
-    const pL = new Mesh(postGeo, darkSteelMat)
-    pL.position.set(-sc.width * 0.32, sc.elevation * 0.5, 0)
-    const pR = new Mesh(postGeo, darkSteelMat)
-    pR.position.set(sc.width * 0.32, sc.elevation * 0.5, 0)
-    const housingGeo = trackGeo(new BoxGeometry(sc.width + 0.8, sc.height + 0.8, 0.6))
-    const housing = new Mesh(housingGeo, darkSteelMat)
-    housing.position.set(0, sc.elevation + sc.height * 0.5, 0)
-    const faceGeo = trackGeo(new PlaneGeometry(sc.width, sc.height))
-    const face = new Mesh(faceGeo, ledScreenMat)
-    face.position.set(0, sc.elevation + sc.height * 0.5, 0.32)
-    ledFaceMeshes.push(face)
-    scG.add(pL, pR, housing, face)
-    ledScreensGroup.add(scG)
+  if (layout.ledScreens.length > 0) {
+    const ledPosts = new InstancedMesh(unitBoxGeo, darkSteelMat, layout.ledScreens.length * 2)
+    const ledHousings = new InstancedMesh(unitBoxGeo, darkSteelMat, layout.ledScreens.length)
+    const ledFaceGeo = trackGeo(new PlaneGeometry(1, 1))
+    let lpIdx = 0
+    for (let i = 0; i < layout.ledScreens.length; i++) {
+      const sc = layout.ledScreens[i]
+      const cosY = Math.cos(sc.yaw)
+      const sinY = Math.sin(sc.yaw)
+      for (const side of [-1, 1]) {
+        const lx = side * sc.width * 0.32
+        dummy.position.set(sc.x + lx * cosY, sc.elevation * 0.5, sc.z - lx * sinY)
+        dummy.rotation.set(0, sc.yaw, 0)
+        dummy.scale.set(0.55, sc.elevation, 0.55)
+        dummy.updateMatrix()
+        ledPosts.setMatrixAt(lpIdx++, dummy.matrix)
+      }
+      dummy.position.set(sc.x, sc.elevation + sc.height * 0.5, sc.z)
+      dummy.rotation.set(0, sc.yaw, 0)
+      dummy.scale.set(sc.width + 0.8, sc.height + 0.8, 0.6)
+      dummy.updateMatrix()
+      ledHousings.setMatrixAt(i, dummy.matrix)
+
+      const face = new Mesh(ledFaceGeo, ledScreenMat)
+      face.position.set(sc.x + 0.32 * sinY, sc.elevation + sc.height * 0.5, sc.z + 0.32 * cosY)
+      face.rotation.y = sc.yaw
+      face.scale.set(sc.width, sc.height, 1)
+      ledFaceMeshes.push(face)
+      ledScreensGroup.add(face)
+    }
+    ledPosts.instanceMatrix.needsUpdate = true
+    ledHousings.instanceMatrix.needsUpdate = true
+    ledScreensGroup.add(ledPosts, ledHousings)
   }
   group.add(ledScreensGroup)
 
   // ---------------------------------------------------------------------------
-  // 6. Overhead fictional sponsor bridge arches
+  // 6. Overhead fictional sponsor bridge arches (4 bridges along straights/corners)
   // ---------------------------------------------------------------------------
   const bridgesGroup = new Group()
-  for (let i = 0; i < layout.bridges.length; i++) {
-    const br = layout.bridges[i]
-    const bg = new Group()
-    bg.position.set(br.x, 0, br.z)
-    bg.rotation.y = br.yaw
+  const nPoints = circuit.points.length
+  const extraBridgeIndices = [Math.floor(nPoints * 0.14), Math.floor(nPoints * 0.50)]
+  const allBridges = [...layout.bridges]
+  for (let i = 0; i < extraBridgeIndices.length; i++) {
+    const bp = circuit.points[extraBridgeIndices[i] % circuit.points.length]
+    const pillarOff = layout.barrierOuter + 2.4
+    allBridges.push({
+      id: `bridge-extra-${i + 1}`,
+      x: bp.x,
+      z: bp.z,
+      yaw: Math.atan2(bp.tx, bp.tz),
+      span: pillarOff * 2,
+      pillarOffset: pillarOff,
+      clearanceY: 9.4,
+      sponsor: FICTIONAL_SPONSORS[(i * 2 + 2) % FICTIONAL_SPONSORS.length],
+    })
+  }
+  const bridgePillars = new InstancedMesh(unitBoxGeo, lightSteelMat, allBridges.length * 2)
+  const bridgeBeams = new InstancedMesh(unitBoxGeo, darkSteelMat, allBridges.length)
+  const bridgeAccentTop = new InstancedMesh(unitBoxGeo, redAccentMat, allBridges.length)
+  const bridgeFaceGeo = trackGeo(new PlaneGeometry(1, 1))
+  let bpIdx = 0
+  for (let i = 0; i < allBridges.length; i++) {
+    const br = allBridges[i]
+    const cosY = Math.cos(br.yaw)
+    const sinY = Math.sin(br.yaw)
+    for (const side of [-1, 1]) {
+      const lx = side * br.pillarOffset
+      dummy.position.set(br.x + lx * cosY, (br.clearanceY + 1.4) * 0.5, br.z - lx * sinY)
+      dummy.rotation.set(0, br.yaw, 0)
+      dummy.scale.set(1.0, br.clearanceY + 1.4, 1.0)
+      dummy.updateMatrix()
+      bridgePillars.setMatrixAt(bpIdx++, dummy.matrix)
+    }
+    dummy.position.set(br.x, br.clearanceY + 1.0, br.z)
+    dummy.rotation.set(0, br.yaw, 0)
+    dummy.scale.set(br.span + 1.0, 2.2, 1.2)
+    dummy.updateMatrix()
+    bridgeBeams.setMatrixAt(i, dummy.matrix)
 
-    const pGeo = trackGeo(new BoxGeometry(1.0, br.clearanceY + 1.4, 1.0))
-    const pL = new Mesh(pGeo, lightSteelMat)
-    pL.position.set(-br.pillarOffset, (br.clearanceY + 1.4) * 0.5, 0)
-    const pR = new Mesh(pGeo, lightSteelMat)
-    pR.position.set(br.pillarOffset, (br.clearanceY + 1.4) * 0.5, 0)
-    bg.add(pL, pR)
-
-    const bGeo = trackGeo(new BoxGeometry(br.span + 1.0, 2.2, 1.2))
-    const bMesh = new Mesh(bGeo, darkSteelMat)
-    bMesh.position.set(0, br.clearanceY + 1.0, 0)
-    bg.add(bMesh)
+    dummy.position.set(br.x, br.clearanceY + 2.25, br.z)
+    dummy.scale.set(br.span + 1.1, 0.3, 1.26)
+    dummy.updateMatrix()
+    bridgeAccentTop.setMatrixAt(i, dummy.matrix)
 
     const sTex = sponsorTextures.get(br.sponsor) ?? sponsorTextures.get('APEX')
-    const sMat = trackMat(new MeshBasicMaterial({ map: sTex }))
-    const faceGeo = trackGeo(new PlaneGeometry(br.span - 3.0, 1.85))
-    const f1 = new Mesh(faceGeo, sMat)
-    f1.position.set(0, br.clearanceY + 1.0, -0.62)
-    f1.rotation.y = Math.PI
-    const f2 = new Mesh(faceGeo, sMat)
-    f2.position.set(0, br.clearanceY + 1.0, 0.62)
-    bg.add(f1, f2)
-
-    bridgesGroup.add(bg)
+    const sMat = trackMat(new MeshBasicMaterial({ map: sTex, side: DoubleSide }))
+    const fMesh = new Mesh(bridgeFaceGeo, sMat)
+    fMesh.position.set(br.x + 0.64 * sinY, br.clearanceY + 1.0, br.z + 0.64 * cosY)
+    fMesh.rotation.y = br.yaw
+    fMesh.scale.set(br.span - 3.0, 1.85, 1)
+    const fBack = new Mesh(bridgeFaceGeo, sMat)
+    fBack.position.set(br.x - 0.64 * sinY, br.clearanceY + 1.0, br.z - 0.64 * cosY)
+    fBack.rotation.y = br.yaw + Math.PI
+    fBack.scale.set(br.span - 3.0, 1.85, 1)
+    bridgesGroup.add(fMesh, fBack)
   }
+  bridgePillars.instanceMatrix.needsUpdate = true
+  bridgeBeams.instanceMatrix.needsUpdate = true
+  bridgeAccentTop.instanceMatrix.needsUpdate = true
+  bridgesGroup.add(bridgePillars, bridgeBeams, bridgeAccentTop)
   group.add(bridgesGroup)
 
   // ---------------------------------------------------------------------------
@@ -1712,35 +1877,43 @@ export function createTrackAtmosphere(circuit, options = {}) {
   group.add(tecproMesh)
 
   // ---------------------------------------------------------------------------
-  // 8. Angled-top catch fencing + glowing digital marshal flag panels
+  // 8. Angled-top catch fencing (crisp mesh texture, no opaque black quads) + digital marshal panels
   // ---------------------------------------------------------------------------
-  const fenceGeo = trackGeo(new BoxGeometry(0.08, 3.4, 9.2))
+  const catchFenceTex = trackTex(createCatchFenceTexture())
+  const fenceGeo = trackGeo(new PlaneGeometry(9.2, 3.4))
   const fenceMat = trackMat(new MeshBasicMaterial({
-    color: 0x334155,
+    map: catchFenceTex,
     transparent: true,
-    opacity: 0.36,
+    alphaTest: 0.15,
+    opacity: 0.72,
     depthWrite: false,
+    side: DoubleSide,
   }))
   const fenceMesh = new InstancedMesh(fenceGeo, fenceMat, Math.max(1, layout.catchFencePanels.length))
   const fencePostGeo = trackGeo(new BoxGeometry(0.16, 3.7, 0.16))
   const fencePosts = new InstancedMesh(fencePostGeo, lightSteelMat, Math.max(1, layout.catchFencePanels.length))
-  const fenceTopGeo = trackGeo(new BoxGeometry(0.08, 1.1, 9.2))
+  const fenceTopGeo = trackGeo(new PlaneGeometry(9.2, 1.1))
   const fenceTops = new InstancedMesh(fenceTopGeo, fenceMat, Math.max(1, layout.catchFencePanels.length))
   for (let i = 0; i < layout.catchFencePanels.length; i++) {
     const fp = layout.catchFencePanels[i]
     dummy.position.set(fp.x, 1.85, fp.z)
-    dummy.rotation.set(0, fp.yaw, 0)
+    dummy.rotation.set(0, fp.yaw + Math.PI * 0.5, 0)
     dummy.scale.set(1, 1, 1)
     dummy.updateMatrix()
     fenceMesh.setMatrixAt(i, dummy.matrix)
+
+    dummy.rotation.set(0, fp.yaw, 0)
+    dummy.updateMatrix()
     fencePosts.setMatrixAt(i, dummy.matrix)
 
     // Angled top return leaning safely outward
     dummy.position.set(fp.x, 3.85, fp.z)
-    dummy.rotation.set(0, fp.yaw, fp.side * 0.55)
+    dummy.rotation.order = 'YXZ'
+    dummy.rotation.set(fp.side * 0.55, fp.yaw + Math.PI * 0.5, 0)
     dummy.updateMatrix()
     fenceTops.setMatrixAt(i, dummy.matrix)
   }
+  dummy.rotation.order = 'XYZ'
   fenceMesh.count = layout.catchFencePanels.length
   fencePosts.count = layout.catchFencePanels.length
   fenceTops.count = layout.catchFencePanels.length
@@ -1917,13 +2090,94 @@ export function createTrackAtmosphere(circuit, options = {}) {
   group.add(fanZoneGroup)
 
   // ---------------------------------------------------------------------------
-  // 13. Distant low-poly circuit hotel / paddock skyline silhouette (high/ultra)
+  // 13. 360-degree sculpted rolling hills/mountains + modern reflective skyline with antennas
   // ---------------------------------------------------------------------------
+  const hillGeo = trackGeo(new PlaneGeometry(2600, 2600, 30, 30))
+  hillGeo.rotateX(-Math.PI / 2)
+  const hPos = hillGeo.attributes.position
+  const hCol = new Float32Array(hPos.count * 3)
+  const cx = circuit.bounds.centerX
+  const cz = circuit.bounds.centerZ
+  const trackSafeR = Math.max(circuit.bounds.halfX, circuit.bounds.halfZ) + 48
+  const cGrass = new Color(0x3a5f3c)
+  const cSlope = new Color(0x4b6a47)
+  const cRock = new Color(0x64707d)
+  const cPeak = new Color(0xd6dee6)
+
+  for (let i = 0; i < hPos.count; i++) {
+    const lx = hPos.getX(i)
+    const lz = hPos.getZ(i)
+    const wx = cx + lx
+    const wz = cz + lz
+    const distFromCenter = Math.hypot(lx, lz)
+    let y = -0.18
+    if (distFromCenter > trackSafeR) {
+      const t = Math.min(1, (distFromCenter - trackSafeR) / 420)
+      const angle = Math.atan2(lz, lx)
+      const ridgeA = Math.sin(angle * 5.0 + 0.4) * 0.5 + 0.5
+      const ridgeB = Math.cos(angle * 9.0 - 1.1) * 0.5 + 0.5
+      const noise = Math.sin(wx * 0.0085) * Math.cos(wz * 0.0075) * 0.5 + 0.5
+      const peakH = (42 + ridgeA * 56 + ridgeB * 38 + noise * 34) * (t * t)
+      y = peakH - 0.18
+    }
+    hPos.setY(i, y)
+
+    if (y < 6) {
+      tmpColor.copy(cGrass)
+    } else if (y < 38) {
+      tmpColor.copy(cGrass).lerp(cSlope, (y - 6) / 32)
+    } else if (y < 88) {
+      tmpColor.copy(cSlope).lerp(cRock, (y - 38) / 50)
+    } else {
+      tmpColor.copy(cRock).lerp(cPeak, Math.min(1, (y - 88) / 48))
+    }
+    hCol[i * 3 + 0] = tmpColor.r
+    hCol[i * 3 + 1] = tmpColor.g
+    hCol[i * 3 + 2] = tmpColor.b
+  }
+  hillGeo.setAttribute('color', new Float32BufferAttribute(hCol, 3))
+  hillGeo.computeVertexNormals()
+  const hillMat = trackMat(new MeshLambertMaterial({ vertexColors: true }))
+  const hillsMesh = new Mesh(hillGeo, hillMat)
+  hillsMesh.position.set(cx, 0, cz)
+  hillsMesh.receiveShadow = false
+  group.add(hillsMesh)
+
+  const skylineGroup = new Group()
+  const skylineTex = trackTex(createSkylineFacadeTexture())
+  const skylineMat = trackMat(new MeshLambertMaterial({
+    color: 0xffffff,
+    map: skylineTex,
+  }))
+  // Expand skyline into a rich distant 360 city band + rooftop antennas
+  const skylineList = []
+  const cityCount = 34
+  const cityBaseR = Math.max(circuit.bounds.halfX, circuit.bounds.halfZ) + 95
+  for (let i = 0; i < cityCount; i++) {
+    const angle = (i / cityCount) * Math.PI * 2 + 0.08
+    const r = cityBaseR + (deterministicHash(i * 19.3) * 85)
+    const x = cx + Math.cos(angle) * r
+    const z = cz + Math.sin(angle) * r
+    const width = 18 + deterministicHash(i * 7.1) * 26
+    const depth = 16 + deterministicHash(i * 11.9) * 20
+    const height = 34 + deterministicHash(i * 23.7) * 78
+    skylineList.push({
+      x,
+      z,
+      yaw: -angle,
+      width,
+      depth,
+      height,
+      shade: i % 3 === 0 ? 0xc8daec : (i % 3 === 1 ? 0xaec4db : 0xdfe9f3),
+    })
+  }
   const skylineGeo = trackGeo(new BoxGeometry(1, 1, 1))
-  const skylineMat = trackMat(new MeshLambertMaterial({ color: 0xffffff }))
-  const skylineMesh = new InstancedMesh(skylineGeo, skylineMat, Math.max(1, layout.skylineBuildings.length))
-  for (let i = 0; i < layout.skylineBuildings.length; i++) {
-    const b = layout.skylineBuildings[i]
+  const skylineMesh = new InstancedMesh(skylineGeo, skylineMat, skylineList.length)
+  const antennaGeo = trackGeo(new CylinderGeometry(0.18, 0.35, 1, 5))
+  const skylineAntennas = new InstancedMesh(antennaGeo, lightSteelMat, skylineList.length)
+  let antCount = 0
+  for (let i = 0; i < skylineList.length; i++) {
+    const b = skylineList[i]
     dummy.position.set(b.x, b.height * 0.5, b.z)
     dummy.rotation.set(0, b.yaw, 0)
     dummy.scale.set(b.width, b.height, b.depth)
@@ -1931,11 +2185,209 @@ export function createTrackAtmosphere(circuit, options = {}) {
     skylineMesh.setMatrixAt(i, dummy.matrix)
     tmpColor.setHex(b.shade)
     skylineMesh.setColorAt(i, tmpColor)
+
+    if (b.height > 62) {
+      const antH = 12 + (i % 3) * 6
+      dummy.position.set(b.x, b.height + antH * 0.5, b.z)
+      dummy.rotation.set(0, 0, 0)
+      dummy.scale.set(1, antH, 1)
+      dummy.updateMatrix()
+      skylineAntennas.setMatrixAt(antCount++, dummy.matrix)
+    }
   }
-  skylineMesh.count = layout.skylineBuildings.length
+  skylineMesh.count = skylineList.length
   skylineMesh.instanceMatrix.needsUpdate = true
   if (skylineMesh.instanceColor) skylineMesh.instanceColor.needsUpdate = true
-  group.add(skylineMesh)
+  skylineAntennas.count = antCount
+  skylineAntennas.instanceMatrix.needsUpdate = true
+  skylineGroup.add(skylineMesh, skylineAntennas)
+  group.add(skylineGroup)
+
+  // ---------------------------------------------------------------------------
+  // 13b. Circuit Landmarks: VIP Pavilions, TV Camera Towers, Slowly Rotating Observation Ferris Wheel
+  // ---------------------------------------------------------------------------
+  const landmarksGroup = new Group()
+  // VIP Pavilions behind major corners (batched)
+  const pavilionSpots = [0.18, 0.46, 0.78].map((frac, idx) => {
+    const p = circuit.points[Math.floor(circuit.points.length * frac) % circuit.points.length]
+    const side = idx % 2 === 0 ? 1 : -1
+    const off = layout.barrierOuter + 24
+    return {
+      x: p.x + p.nx * off * side,
+      z: p.z + p.nz * off * side,
+      yaw: Math.atan2(-p.nx * side, -p.nz * side),
+    }
+  })
+  const pavBodies = new InstancedMesh(unitBoxGeo, whiteMat, pavilionSpots.length)
+  const pavRoofs = new InstancedMesh(unitBoxGeo, redAccentMat, pavilionSpots.length)
+  const pavGlass = new InstancedMesh(unitBoxGeo, glassBandMat, pavilionSpots.length)
+  for (let i = 0; i < pavilionSpots.length; i++) {
+    const pv = pavilionSpots[i]
+    dummy.position.set(pv.x, 3.1, pv.z)
+    dummy.rotation.set(0, pv.yaw, 0)
+    dummy.scale.set(14, 6.2, 8.5)
+    dummy.updateMatrix()
+    pavBodies.setMatrixAt(i, dummy.matrix)
+
+    dummy.position.set(pv.x, 6.5, pv.z)
+    dummy.scale.set(15.6, 0.65, 10.2)
+    dummy.updateMatrix()
+    pavRoofs.setMatrixAt(i, dummy.matrix)
+
+    dummy.position.set(pv.x, 4.4, pv.z)
+    dummy.scale.set(14.2, 2.2, 8.7)
+    dummy.updateMatrix()
+    pavGlass.setMatrixAt(i, dummy.matrix)
+  }
+  pavBodies.instanceMatrix.needsUpdate = true
+  pavRoofs.instanceMatrix.needsUpdate = true
+  pavGlass.instanceMatrix.needsUpdate = true
+  landmarksGroup.add(pavBodies, pavRoofs, pavGlass)
+
+  // TV Broadcast Camera Towers around key braking zones (batched)
+  const camTowerIndices = [0.06, 0.24, 0.42, 0.64, 0.85]
+  const camPoles = new InstancedMesh(unitBoxGeo, lightSteelMat, camTowerIndices.length)
+  const camPods = new InstancedMesh(unitBoxGeo, darkSteelMat, camTowerIndices.length)
+  for (let i = 0; i < camTowerIndices.length; i++) {
+    const p = circuit.points[Math.floor(circuit.points.length * camTowerIndices[i]) % circuit.points.length]
+    const side = i % 2 === 0 ? -1 : 1
+    const off = layout.barrierOuter + 6.5
+    const tx = p.x + p.nx * off * side
+    const tz = p.z + p.nz * off * side
+    const yaw = Math.atan2(-p.nx * side, -p.nz * side)
+    dummy.position.set(tx, 6.0, tz)
+    dummy.rotation.set(0, yaw, 0)
+    dummy.scale.set(0.65, 12.0, 0.65)
+    dummy.updateMatrix()
+    camPoles.setMatrixAt(i, dummy.matrix)
+
+    dummy.position.set(tx, 12.6, tz)
+    dummy.scale.set(2.4, 1.5, 2.0)
+    dummy.updateMatrix()
+    camPods.setMatrixAt(i, dummy.matrix)
+  }
+  camPoles.instanceMatrix.needsUpdate = true
+  camPods.instanceMatrix.needsUpdate = true
+  landmarksGroup.add(camPoles, camPods)
+
+  // 1 Slowly Rotating Grand Prix Observation Ferris Wheel outside Turn 1 / Fan Zone
+  const fwPoint = circuit.points[Math.floor(circuit.points.length * 0.12)]
+  const fwOff = layout.barrierOuter + 52
+  const fwX = fwPoint.x + fwPoint.nx * fwOff
+  const fwZ = fwPoint.z + fwPoint.nz * fwOff
+  const ferrisGroup = new Group()
+  ferrisGroup.position.set(fwX, 0, fwZ)
+  ferrisGroup.rotation.y = Math.atan2(-fwPoint.nx, -fwPoint.nz) + Math.PI * 0.5
+  const fwHubY = 30
+  const fwRadius = 22
+  const fwLegGeo = trackGeo(new CylinderGeometry(0.45, 0.75, 32, 6))
+  for (const side of [-1, 1]) {
+    const legA = new Mesh(fwLegGeo, lightSteelMat)
+    legA.position.set(-4.5, fwHubY * 0.5, side * 3.8)
+    legA.rotation.z = -0.26
+    const legB = new Mesh(fwLegGeo, lightSteelMat)
+    legB.position.set(4.5, fwHubY * 0.5, side * 3.8)
+    legB.rotation.z = 0.26
+    ferrisGroup.add(legA, legB)
+  }
+  const ferrisWheelSpinner = new Group()
+  ferrisWheelSpinner.position.set(0, fwHubY, 0)
+  const rimGeo = trackGeo(new TorusGeometry(fwRadius, 0.55, 6, 28))
+  const rimA = new Mesh(rimGeo, whiteMat)
+  rimA.position.z = -2.2
+  const rimB = new Mesh(rimGeo, redAccentMat)
+  rimB.position.z = 2.2
+  ferrisWheelSpinner.add(rimA, rimB)
+  const spokeGeo = trackGeo(new CylinderGeometry(0.14, 0.14, fwRadius * 2, 4))
+  const spokeCount = 10
+  const spokes = new InstancedMesh(spokeGeo, lightSteelMat, spokeCount)
+  const cabinGeo = trackGeo(new BoxGeometry(2.4, 2.2, 3.2))
+  const cabins = new InstancedMesh(cabinGeo, whiteMat, spokeCount)
+  for (let i = 0; i < spokeCount; i++) {
+    const ang = (i / spokeCount) * Math.PI * 2
+    dummy.position.set(0, 0, 0)
+    dummy.rotation.set(0, 0, ang)
+    dummy.scale.set(1, 1, 1)
+    dummy.updateMatrix()
+    spokes.setMatrixAt(i, dummy.matrix)
+
+    dummy.position.set(Math.cos(ang) * fwRadius, Math.sin(ang) * fwRadius, 0)
+    dummy.rotation.set(0, 0, 0)
+    dummy.updateMatrix()
+    cabins.setMatrixAt(i, dummy.matrix)
+    tmpColor.setHex(TEAM_FAN_CLUSTERS[i % TEAM_FAN_CLUSTERS.length].color)
+    cabins.setColorAt(i, tmpColor)
+  }
+  spokes.instanceMatrix.needsUpdate = true
+  cabins.instanceMatrix.needsUpdate = true
+  if (cabins.instanceColor) cabins.instanceColor.needsUpdate = true
+  ferrisWheelSpinner.add(spokes, cabins)
+  ferrisGroup.add(ferrisWheelSpinner)
+  landmarksGroup.add(ferrisGroup)
+  group.add(landmarksGroup)
+
+  // ---------------------------------------------------------------------------
+  // 13c. Speed & Service Props: Service Access Path + Parked TV/Service Vans behind barriers
+  // ---------------------------------------------------------------------------
+  const serviceGroup = new Group()
+  const serviceVans = []
+  const serviceRoadPads = []
+  for (let i = 2; i < circuit.points.length; i += 28) {
+    const p = circuit.points[i]
+    const side = (i / 28) % 2 === 0 ? -1 : 1
+    const off = layout.barrierOuter + 12.5
+    const vx = p.x + p.nx * off * side
+    const vz = p.z + p.nz * off * side
+    const yaw = Math.atan2(p.tx, p.tz)
+    serviceRoadPads.push({ x: vx, z: vz, yaw })
+    if (i % 56 === 2) {
+      serviceVans.push({
+        x: vx,
+        z: vz,
+        yaw,
+        color: serviceVans.length % 2 === 0 ? 0xf1f5f9 : 0x1e293b,
+      })
+    }
+  }
+  const padMat = trackMat(new MeshLambertMaterial({ color: 0x333a44 }))
+  const padMesh = new InstancedMesh(unitBoxGeo, padMat, Math.max(1, serviceRoadPads.length))
+  for (let i = 0; i < serviceRoadPads.length; i++) {
+    const sp = serviceRoadPads[i]
+    dummy.position.set(sp.x, 0.02, sp.z)
+    dummy.rotation.set(0, sp.yaw, 0)
+    dummy.scale.set(4.5, 0.04, 24)
+    dummy.updateMatrix()
+    padMesh.setMatrixAt(i, dummy.matrix)
+  }
+  padMesh.instanceMatrix.needsUpdate = true
+  serviceGroup.add(padMesh)
+
+  if (serviceVans.length > 0) {
+    const vanBodyGeo = trackGeo(new BoxGeometry(2.3, 2.2, 5.4))
+    const vanBodyMat = trackMat(new MeshLambertMaterial({ color: 0xffffff }))
+    const vanBodies = new InstancedMesh(vanBodyGeo, vanBodyMat, serviceVans.length)
+    const vanStripeGeo = trackGeo(new BoxGeometry(2.36, 0.35, 5.45))
+    const vanStripes = new InstancedMesh(vanStripeGeo, redAccentMat, serviceVans.length)
+    for (let i = 0; i < serviceVans.length; i++) {
+      const v = serviceVans[i]
+      dummy.position.set(v.x, 1.15, v.z)
+      dummy.rotation.set(0, v.yaw, 0)
+      dummy.scale.set(1, 1, 1)
+      dummy.updateMatrix()
+      vanBodies.setMatrixAt(i, dummy.matrix)
+      tmpColor.setHex(v.color)
+      vanBodies.setColorAt(i, tmpColor)
+
+      dummy.position.set(v.x, 1.45, v.z)
+      dummy.updateMatrix()
+      vanStripes.setMatrixAt(i, dummy.matrix)
+    }
+    vanBodies.instanceMatrix.needsUpdate = true
+    if (vanBodies.instanceColor) vanBodies.instanceColor.needsUpdate = true
+    vanStripes.instanceMatrix.needsUpdate = true
+    serviceGroup.add(vanBodies, vanStripes)
+  }
+  group.add(serviceGroup)
 
   // ---------------------------------------------------------------------------
   // 14. Taller trackside floodlights (InstancedMesh poles + heads)
@@ -1988,7 +2440,10 @@ export function createTrackAtmosphere(circuit, options = {}) {
     bridgesGroup.visible = d.bridges
     canopyGroup.visible = d.canopyTents
     fanZoneGroup.visible = d.fanZoneCanopies
-    skylineMesh.visible = d.skyline
+    hillsMesh.visible = true
+    skylineGroup.visible = d.skyline || tier === 'medium'
+    landmarksGroup.visible = d.canopyTents
+    serviceGroup.visible = d.canopyTents
 
     tireMesh.count = d.tireStacks
       ? Math.max(0, Math.round(layout.tireStacks.length * d.tireStackScale) * 2)
@@ -2055,8 +2510,11 @@ export function createTrackAtmosphere(circuit, options = {}) {
   updateStartLights(null)
 
   const updateCrowd = (dt) => {
-    if (!crowdAnimActive) return
     const safeDt = Math.min(0.1, Math.max(0, Number(dt) || 0))
+    if (landmarksGroup.visible) {
+      ferrisWheelSpinner.rotation.z += safeDt * 0.08
+    }
+    if (!crowdAnimActive) return
     const t = crowdUniforms.uTime.value + safeDt
     crowdUniforms.uTime.value = t
 
