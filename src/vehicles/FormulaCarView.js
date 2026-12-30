@@ -60,9 +60,9 @@ export function computeBrakeLightState(brake = 0, speed = 0, brakeGlowEnabled = 
   const b = Math.max(0, Math.min(1, Number(brake) || 0))
   const s = Math.max(0, Number(speed) || 0)
   const target = out ?? { lightIntensity: 0, glowIntensity: 0 }
-  target.lightIntensity = b > 0.1 ? 1.8 + b * 2.2 : 0.0
+  target.lightIntensity = b > 0.1 ? 1.2 + b * 1.15 : 0.0
   target.glowIntensity = (brakeGlowEnabled && b > 0.35 && s > 10)
-    ? Math.min(1, (b - 0.35) / 0.65) * Math.min(1, s / 45) * 2.4
+    ? Math.min(1, (b - 0.35) / 0.65) * Math.min(1, s / 45) * 1.45
     : 0.0
   return target
 }
@@ -124,23 +124,23 @@ export function computeRearLedState({
   if (isCritical) {
     const hz = 6.0
     const on = ((t * hz) % 1 + 1) % 1 < 0.5
-    target.intensity = on ? 4.4 : 0.35
+    target.intensity = on ? 2.1 : 0.25
     target.critical = true
     target.blinkHz = hz
   } else if (b > 0.1) {
     const hz = 5.0
     const on = ((t * hz) % 1 + 1) % 1 < 0.5
-    target.intensity = on ? (2.6 + b * 1.8) : 0.45
+    target.intensity = on ? (1.35 + b * 0.95) : 0.25
     target.critical = false
     target.blinkHz = hz
   } else if (harvesting) {
     const hz = 4.5
     const on = ((t * hz) % 1 + 1) % 1 < 0.5
-    target.intensity = on ? 3.6 : 0.25
+    target.intensity = on ? 1.65 : 0.20
     target.critical = false
     target.blinkHz = hz
   } else if (isDamaged) {
-    target.intensity = 0.85
+    target.intensity = 0.55
     target.critical = false
     target.blinkHz = 0
   } else {
@@ -1059,21 +1059,21 @@ export function createCarView(scene, cfg, livery = {}, options = {}) {
   const headlightMat = trackMat(new MeshStandardMaterial({
     color: 0xf8fafc,
     emissive: 0xe2f2ff,
-    emissiveIntensity: 1.6,
+    emissiveIntensity: 1.05,
     roughness: 0.2,
     metalness: 0.1,
   }))
   const tailLightMat = trackMat(new MeshStandardMaterial({
     color: 0x450a0a,
     emissive: 0xe1062c,
-    emissiveIntensity: 1.5,
+    emissiveIntensity: 0.95,
     roughness: 0.25,
     metalness: 0.1,
   }))
   const evGlowMat = trackMat(new MeshStandardMaterial({
     color: 0x0e2a36,
     emissive: 0x06b6d4,
-    emissiveIntensity: 1.55,
+    emissiveIntensity: 0.90,
     roughness: 0.22,
     metalness: 0.4,
   }))
@@ -1180,7 +1180,7 @@ export function createCarView(scene, cfg, livery = {}, options = {}) {
   const medicalLedMat = trackMat(new MeshStandardMaterial({
     color: 0x0b2e1e,
     emissive: 0x16c784,
-    emissiveIntensity: 2.2,
+    emissiveIntensity: 1.35,
     roughness: 0.25,
     metalness: 0.1,
   }))
@@ -1720,12 +1720,12 @@ export function createCarView(scene, cfg, livery = {}, options = {}) {
             medicalLedMat.emissive.setHex(0xe1062c)
             medicalLedMat.color.setHex(0x3a0b12)
           }
-          medicalLedMat.emissiveIntensity = (Math.floor(medBlinkPhase) % 2 === 0) ? 4.4 : 0.35
+          medicalLedMat.emissiveIntensity = (Math.floor(medBlinkPhase) % 2 === 0) ? 2.1 : 0.25
         } else if (lastMedDanger) {
           lastMedDanger = false
           medicalLedMat.emissive.setHex(0x16c784)
           medicalLedMat.color.setHex(0x0b2e1e)
-          medicalLedMat.emissiveIntensity = 2.2
+          medicalLedMat.emissiveIntensity = 1.35
         }
       }
       if (carState) {
