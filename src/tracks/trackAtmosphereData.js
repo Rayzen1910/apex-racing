@@ -95,7 +95,7 @@ export const ATMOSPHERE_DENSITY = Object.freeze({
     floodlightScale: 0.85,
     canopyTents: true,
     fanZoneCanopies: false,
-    skyline: false,
+    skyline: true, // default desktop tier deserves a coherent horizon; 16 distant low-poly silhouette buildings, negligible cost
   }),
   high: Object.freeze({
     tier: 'high',

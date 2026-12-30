@@ -397,7 +397,7 @@ test('quality tier density scales cleanly from low to medium/high/ultra', () => 
   assert.equal(med.catchFencing, true)
   assert.equal(med.angledCatchTop, true)
   assert.equal(med.fanZoneCanopies, false)
-  assert.equal(med.skyline, false)
+  assert.equal(med.skyline, true) // Medium (default desktop) now ships a coherent horizon
 
   // High/Ultra enable full stadium props and skyline
   for (const tier of [high, ultra]) {

@@ -108,14 +108,44 @@ export function createCircuitView(circuit, options = {}) {
   const initialPreset = getQualityPreset(options.qualityTier ?? 'medium')
   const initialTextures = options.textureSet ?? null
 
-  // 1. Grass terrain plane
-  const grassGeo = trackGeo(new PlaneGeometry(bounds.halfX * 2 + 320, bounds.halfZ * 2 + 320))
+  // 1. Grass terrain plane with rolling contour.
+  // Visual-only elevation: physics still collides against the flat ground Box slab in circuitPhysics.js.
+  // ponytail: ceiling = no terrain LOD and no terrain/car collision; low tier stays flat (amp 0).
+  const terrainSegX = 40
+  const terrainSegZ = 40
+  const terrainW = bounds.halfX * 2 + 320
+  const terrainD = bounds.halfZ * 2 + 320
+  const cx = bounds.centerX
+  const cz = bounds.centerZ
+  const maxR = Math.hypot(bounds.halfX + 160, bounds.halfZ + 160) // center to geometry corner
+  const grassGeo = trackGeo(new PlaneGeometry(terrainW, terrainD, terrainSegX, terrainSegZ))
   const grassMat = trackMat(new MeshStandardMaterial({ color: 0x3a5f3c, metalness: 0.0, roughness: 0.92 }))
   const grass = new Mesh(grassGeo, grassMat)
   grass.rotation.x = -Math.PI / 2
-  grass.position.set(bounds.centerX, -0.02, bounds.centerZ)
+  grass.position.set(cx, -0.02, cz)
   grass.receiveShadow = true
   group.add(grass)
+
+  const posAttr = grassGeo.attributes.position
+  const vertexCount = posAttr.count
+  const baseWX = new Float32Array(vertexCount)
+  const baseWZ = new Float32Array(vertexCount)
+  for (let i = 0; i < vertexCount; i++) {
+    const lx = posAttr.getX(i)
+    const ly = posAttr.getY(i)
+    baseWX[i] = cx + lx
+    baseWZ[i] = cz - ly // PlaneGeometry is XY; mesh rotated -PI/2 about X, so local -Y maps to world Z
+  }
+  const setTerrainHeight = (amp) => {
+    for (let i = 0; i < vertexCount; i++) {
+      const d = Math.min(Math.hypot(baseWX[i] - cx, baseWZ[i] - cz) / maxR, 1)
+      const t = d < 0.55 ? 0 : (d - 0.55) / 0.45
+      const h = -amp * (t * t)
+      posAttr.setZ(i, h) // world Y = -0.02 + h
+    }
+    posAttr.needsUpdate = true
+    grassGeo.computeVertexNormals()
+  }
 
   // 2. Gravel runoff (left + right combined ribbon)
   const runoffMat = trackMat(new MeshStandardMaterial({ color: 0xb8a98a, metalness: 0.0, roughness: 0.95 }))
@@ -252,6 +282,7 @@ export function createCircuitView(circuit, options = {}) {
     const preset = getQualityPreset(tier)
     const useMaps = Boolean(preset.proceduralTextures && textureSet && textureSet.active)
     const useWeathering = Boolean(useMaps && preset.trackWeathering)
+    setTerrainHeight(preset.id === 'low' ? 0 : preset.id === 'medium' ? 2 : preset.id === 'high' ? 4 : 6)
     applySurfaceMaps(grassMat, useMaps ? textureSet.get('grass') : null, 0x3a5f3c, { roughness: 0.92 })
     applySurfaceMaps(runoffMat, useMaps ? textureSet.get('gravel') : null, 0xb8a98a, { roughness: 0.95 })
     applySurfaceMaps(gravelOuterMat, useMaps ? textureSet.get('gravel') : null, 0x9c8e71, { roughness: 0.98 })
@@ -303,24 +334,6 @@ export function createCircuitView(circuit, options = {}) {
     sfGroup.add(im)
   }
   group.add(sfGroup)
-
-  // 6. Ordered checkpoint ground lines (1 InstancedMesh)
-  const cpGeo = trackGeo(new PlaneGeometry(circuit.width, 0.7))
-  const cpMat = trackMat(new MeshBasicMaterial({ color: 0x16c784 }))
-  if (checkpoints.length > 1) {
-    const cpMesh = new InstancedMesh(cpGeo, cpMat, checkpoints.length - 1)
-    for (let i = 1; i < checkpoints.length; i++) {
-      const cp = checkpoints[i]
-      sfDummy.position.set(cp.x, 0.028, cp.z)
-      sfDummy.rotation.order = 'YXZ'
-      sfDummy.rotation.set(-Math.PI / 2, Math.atan2(cp.tx, cp.tz), 0)
-      sfDummy.scale.set(1, 1, 1)
-      sfDummy.updateMatrix()
-      cpMesh.setMatrixAt(i - 1, sfDummy.matrix)
-    }
-    cpMesh.instanceMatrix.needsUpdate = true
-    group.add(cpMesh)
-  }
 
   // 7. Instanced track barrier walls (1 draw call for all Box barriers)
   const unitBarrierGeo = trackGeo(new BoxGeometry(1, 1, 1))
