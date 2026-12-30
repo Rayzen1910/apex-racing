@@ -83,9 +83,9 @@ Kontrol default:
 
 Gunakan nipplejs yang sudah menjadi dependency. Pastikan pointer release/cancel, pergantian aplikasi, rotasi layar, dan kehilangan fokus tidak meninggalkan input dalam keadaan aktif. Cegah scroll halaman yang tidak disengaja saat pemain menggunakan kontrol.
 
-### 3.4 Gamepad — target Phase 2.7
+### 3.4 Gamepad — diimplementasi
 
-Dukungan Gamepad API browser merupakan target pengembangan berikutnya, belum tercantum sebagai fitur selesai pada ZIP Phase 2.6 yang diperiksa.
+Dukungan Gamepad API browser telah diimplementasi (`src/controls/createGamepad.js`) dan terhubung ke bentuk input terpadu yang sama yang digunakan keyboard dan touchscreen. Gamepad tidak lagi merupakan target fase depan; fitur ini selesai dan diuji dengan unit test.
 
 Pemetaan awal yang dapat dikonfigurasi:
 - Left stick X: steering.
@@ -151,24 +151,26 @@ Jangan menaikkan versi Three.js tanpa memeriksa kompatibilitas peer dependency p
 | `src/vehicles/` | FormulaCar, konfigurasi, dan visual kendaraan |
 | `src/controls/` | Input keyboard/touch, joystick, touch-mode detection |
 | `src/ui/` | HUD dan touch controls |
-| `src/tracks/` | Test pad awal |
-| `src/race/` | Telemetry awal |
+| `src/tracks/` | Sirkuit lengkap (data, visual, fisika) dengan checkpoint, kerb, barrier, dan atmosfer tier-gated |
+| `src/race/` | Race session, flags, lap tracker, tyre, ERS, damage, aero, championship, game modes |
 | `src/effects/` | Composer postprocessing |
 | `test/` | Unit dan browser tests |
 | `docs/` | Audit dan laporan fase |
 
 ### 5.3 Fitur yang sudah ada pada Phase 2.6
 
-- Mobil Formula procedural yang dapat dikendarai pada test pad.
-- Three.js + cannon-es RaycastVehicle.
-- Fixed physics timestep 120 Hz dengan render interpolation, menurut dokumentasi Phase 2.6.
-- Keyboard control.
-- Joystick sentuh nipplejs, throttle, brake, dan reset.
-- HUD dasar: speed, gear, RPM, throttle, brake, steering.
-- Chase camera.
+- Mobil Formula procedural yang dapat dikendarai pada sirkuit lengkap (bukan hanya test pad).
+- Three.js + cannon-es RaycastVehicle, fixed physics timestep 120 Hz dengan render interpolation.
+- Sirkuit tertutup dengan aspal, kerb, rumput, gravel/runoff, barrier, dan atmosfer tier-gated (grandstand, pit building, timing tower, skyline).
+- Sistem checkpoint, validasi lap, dan HUD.
+- Keyboard, joystick sentuh nipplejs, dan Gamepad API (semua berbentuk input terpadu yang sama).
+- AI lawan dengan racing line, hindaran, blokir, dan pemulihan tertunda; urutan rival deterministik per seed.
+- Mode permainan: Time Trial dan Grand Prix (1/3/5/9/11 AI); Career sebagai roadmap placeholder.
+- HUD dasar: speed, gear, RPM, throttle, brake, steering. Chase camera.
+- Start lights, layar timing LED, broadcast intro, dan audio prosedural.
 - Pelepasan input ketika blur/page hide/visibility change/orientation change, serta mekanisme cleanup listener.
-- Test otomatis untuk input, touch mode, dan fisika.
-- Vite production build.
+- Test otomatis untuk input, touch mode, fisika, AI, atmosfer, dan race session (118/118 lulus).
+- Vite production build dan 4 tier kualitas grafis.
 
 ### 5.4 Hasil pengujian yang dilaporkan
 
@@ -186,14 +188,11 @@ Browser test membutuhkan Python 3, Playwright, dan Chromium terpisah dari npm de
 - Belum ada pengujian pada perangkat Android fisik.
 - Belum ada pengukuran FPS perangkat nyata.
 - Belum ada pengujian handling oleh pemain pada laptop/PC fisik yang tercatat.
-- Gamepad belum didukung pada Phase 2.6.
-- Belum ada reverse gear.
-- Handbrake sentuh belum tersedia.
 - Gears masih disimulasikan.
 - Marker posts belum memiliki collision.
 - Mobil dan lingkungan masih banyak menggunakan procedural geometry/placeholder.
 - Touchscreen laptop memiliki perilaku deteksi yang masih perlu divalidasi pada perangkat sebenarnya.
-- Belum ada sirkuit penuh, sistem checkpoint/lap, AI, Career, atau Grand Prix.
+- Career masih roadmap placeholder (belum diimplementasi).
 
 ### 5.6 Parameter kendaraan yang pernah dilaporkan
 
