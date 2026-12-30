@@ -2104,7 +2104,7 @@ export function createTrackAtmosphere(circuit, options = {}) {
   const cRock = new Color(0x64707d)
   const cPeak = new Color(0xd6dee6)
 
-  const hillSeed = 31415
+  let hillSeed = 31415
   const hillRng = () => {
     const x = Math.sin(hillSeed * 12.9898) * 43758.5453
     hillSeed += 1
