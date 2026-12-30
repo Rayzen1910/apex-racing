@@ -89,7 +89,7 @@ import {
   resetChampionship,
 } from './race/championship.js'
 import { buildGridSlots, DEFAULT_GRID_ROSTER } from './ai/gridConfig.js'
-import { createAiDriver, shuffleAiPacePool } from './ai/aiDriver.js'
+import { createAiDriver, shuffleAiPacePool, createSeededRng } from './ai/aiDriver.js'
 import { createStandingsTracker } from './ai/standings.js'
 import { createHud } from './ui/Hud.js'
 import { createRaceOverlays } from './ui/RaceOverlays.js'
@@ -412,6 +412,10 @@ const activeAiRacersByCount = new Map([[0, []]])
 const aiRivalListsByCount = new Map([[0, []]])
 const activeStandingStatesByCount = new Map([[0, null]])
 
+// Per-race seed for AI pace shuffle: deterministic/repeatable given the start
+// value, different rival order across races as the counter increments.
+let raceSeed = 0xC0FFEE
+
 // Cap active AI DNFs so a Turn-1 pileup cannot wipe out the field. Beyond this,
 // extra AI explosions are downgraded to heavy fire damage so the car keeps racing.
 const MAX_AI_DNFS = 3
@@ -713,7 +717,8 @@ const resetCarToStart = () => {
   chase.snap()
 }
 const resetAiGrid = (preserveDnf = false) => {
-  const shuffledPaces = !preserveDnf && activeAiCount > 0 ? shuffleAiPacePool(activeAiCount) : null
+  const shuffledPaces =
+    !preserveDnf && activeAiCount > 0 ? shuffleAiPacePool(activeAiCount, createSeededRng(raceSeed++)) : null
   for (let i = 0; i < activeAiCount; i++) {
     const ai = aiRacers[i]
     if (preserveDnf && ai.dnf) continue

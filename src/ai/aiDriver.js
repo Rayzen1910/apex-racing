@@ -161,6 +161,22 @@ export function shuffleAiPacePool(count, rng = Math.random) {
   return pool
 }
 
+// Pure, dependency-free xorshift32 seeded RNG. Deterministic per seed: the same
+// seed always yields the same rival pace order, so AI races are repeatable for
+// testing/tuning while still allowing different rivals to lead across races when
+// the seed changes. Zero per-call allocation after construction.
+export function createSeededRng(seed) {
+  let s = seed >>> 0
+  if (s === 0) s = 0x9e3779b9
+  return () => {
+    // xorshift32 (all ops on int32 bit patterns; final >>> 0 => unsigned)
+    s ^= s << 13
+    s ^= s >>> 17
+    s ^= s << 5
+    return (s >>> 0) / 4294967296
+  }
+}
+
 export function createAiDriver(circuit, overrides = {}) {
   const baseOverrides = { ...overrides }
   const initialDifficulty = validateDifficultyId(baseOverrides.difficulty)

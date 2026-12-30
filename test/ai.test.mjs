@@ -8,7 +8,7 @@ import { createWorld, FIXED_STEP } from '../src/physics/createWorld.js'
 import { createFormulaCar } from '../src/vehicles/FormulaCar.js'
 import { createLapTracker } from '../src/race/lapTracker.js'
 import { DIFFICULTY_IDS } from '../src/race/gameModes.js'
-import { createAiDriver, getAiDifficultyPreset, shuffleAiPacePool } from '../src/ai/aiDriver.js'
+import { createAiDriver, getAiDifficultyPreset, shuffleAiPacePool, createSeededRng } from '../src/ai/aiDriver.js'
 import { buildGridSlots, DEFAULT_GRID_ROSTER } from '../src/ai/gridConfig.js'
 import { createStandingsTracker } from '../src/ai/standings.js'
 import {
@@ -650,4 +650,29 @@ test('12-car WORLD_CHAMPIONSHIP pack stays clean through Turn 1 / first 20s (no 
   assert.ok(aiHealthy.length >= 8, `fewer than 8 of 11 AI healthy/running: ${aiHealthy.length}`)
   // Player damage / VFX path untouched: player stays healthy.
   assert.equal(racers[0].damage.stage, 'healthy', 'player should remain healthy')
+})
+
+test('createSeededRng is deterministic per seed; shuffleAiPacePool repeatable with seeded RNG', () => {
+  const a = createSeededRng(0xC0FFEE)
+  const b = createSeededRng(0xC0FFEE)
+  for (let i = 0; i < 100; i++) {
+    const v = a()
+    assert.ok(v >= 0 && v < 1, `RNG value out of [0,1): ${v}`)
+    assert.equal(v, b(), 'same seed must produce identical stream')
+  }
+
+  const c = createSeededRng(0x1234)
+  let differs = false
+  for (let i = 0; i < 100; i++) {
+    if (a() !== c()) differs = true
+  }
+  assert.ok(differs, 'different seeds must produce different streams')
+
+  const pool1 = shuffleAiPacePool(11, createSeededRng(42))
+  const pool2 = shuffleAiPacePool(11, createSeededRng(42))
+  const pool3 = shuffleAiPacePool(11, createSeededRng(43))
+  assert.deepStrictEqual(pool1, pool2, 'same seed must yield identical pace order')
+  assert.equal(pool1.length, 11)
+  assert.ok(pool1.every((p) => p >= 0.88 && p <= 0.98), 'pace pool within expected bounds')
+  assert.equal(pool3.length, 11)
 })
