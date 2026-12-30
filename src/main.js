@@ -88,7 +88,7 @@ import {
   resetChampionship,
 } from './race/championship.js'
 import { buildGridSlots, DEFAULT_GRID_ROSTER } from './ai/gridConfig.js'
-import { createAiDriver } from './ai/aiDriver.js'
+import { createAiDriver, shuffleAiPacePool } from './ai/aiDriver.js'
 import { createStandingsTracker } from './ai/standings.js'
 import { createHud } from './ui/Hud.js'
 import { createRaceOverlays } from './ui/RaceOverlays.js'
@@ -695,6 +695,7 @@ const resetCarToStart = () => {
   chase.snap()
 }
 const resetAiGrid = (preserveDnf = false) => {
+  const shuffledPaces = !preserveDnf && activeAiCount > 0 ? shuffleAiPacePool(activeAiCount) : null
   for (let i = 0; i < activeAiCount; i++) {
     const ai = aiRacers[i]
     if (preserveDnf && ai.dnf) continue
@@ -715,7 +716,9 @@ const resetAiGrid = (preserveDnf = false) => {
     ai.view.resetDamageVisuals()
     resetAeroState(ai.aero)
     resetErsState(ai.ers)
-    if (ai.driver.cfg.difficulty !== currentDifficulty) {
+    if (shuffledPaces) {
+      ai.driver.setDifficulty(currentDifficulty, shuffledPaces[i])
+    } else if (ai.driver.cfg.difficulty !== currentDifficulty) {
       ai.driver.setDifficulty(currentDifficulty)
     } else {
       ai.driver.reset()

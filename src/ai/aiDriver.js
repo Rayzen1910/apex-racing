@@ -65,40 +65,40 @@ export const AI_DIFFICULTY_PRESETS = Object.freeze({
     aeroGripGain: 0.0040,
   }),
   [DIFFICULTY_IDS.PROFESSIONAL]: Object.freeze({
-    maxSpeed: 88,
-    minCornerSpeed: 19,
-    maxLatAccel: 27.5,
-    maxBrakeDecel: 26.0,
+    maxSpeed: 91,
+    minCornerSpeed: 20.5,
+    maxLatAccel: 29.5,
+    maxBrakeDecel: 27.5,
     paceScale: 1.08,
-    steerGain: 2.75,
-    avoidRange: 24,
-    offsetBlendRate: 2.8,
+    steerGain: 2.85,
+    avoidRange: 25,
+    offsetBlendRate: 2.9,
     blockRange: 5.8,
     blockLatThreshold: 2.2,
     blockThrottleCap: 0.82,
-    cornerThrottleLift: 0.92,
-    maxLookAhead: 38,
-    baseLatAccel: 17.0,
-    effBrakeDecel: 20.5,
-    aeroGripGain: 0.0041,
+    cornerThrottleLift: 0.94,
+    maxLookAhead: 39,
+    baseLatAccel: 18.0,
+    effBrakeDecel: 21.8,
+    aeroGripGain: 0.0043,
   }),
   [DIFFICULTY_IDS.WORLD_CHAMPIONSHIP]: Object.freeze({
-    maxSpeed: 93,
-    minCornerSpeed: 21,
-    maxLatAccel: 30.5,
-    maxBrakeDecel: 29.0,
+    maxSpeed: 98,
+    minCornerSpeed: 23.5,
+    maxLatAccel: 33.5,
+    maxBrakeDecel: 32.0,
     paceScale: 1.12,
-    steerGain: 2.90,
-    avoidRange: 26,
-    offsetBlendRate: 3.1,
+    steerGain: 3.10,
+    avoidRange: 27,
+    offsetBlendRate: 3.25,
     blockRange: 5.2,
     blockLatThreshold: 2.1,
     blockThrottleCap: 0.88,
-    cornerThrottleLift: 0.96,
-    maxLookAhead: 40,
-    baseLatAccel: 17.3,
-    effBrakeDecel: 21.5,
-    aeroGripGain: 0.0042,
+    cornerThrottleLift: 0.985,
+    maxLookAhead: 42,
+    baseLatAccel: 19.4,
+    effBrakeDecel: 24.0,
+    aeroGripGain: 0.0046,
   }),
 })
 
@@ -139,6 +139,26 @@ export function resolveAiConfig(difficultyId = DEFAULT_DIFFICULTY_ID, overrides 
     paceScale: explicitPaceScale,
     pace: effectivePace,
   }
+}
+
+// Shuffle competitive per-race AI pace multipliers so different rivals lead each race.
+export function shuffleAiPacePool(count, rng = Math.random) {
+  const n = Math.max(0, Math.floor(Number(count) || 0))
+  const pool = new Array(n)
+  const topPace = MAX_GRID_PACE
+  const minPace = 0.88
+  const step = n > 1 ? (topPace - minPace) / (n - 1) : 0
+  for (let i = 0; i < n; i++) {
+    pool[i] = topPace - i * step
+  }
+  for (let i = n - 1; i > 0; i--) {
+    const r = Math.min(0.999999, Math.max(0, Number(rng()) || 0))
+    const j = Math.floor(r * (i + 1))
+    const tmp = pool[i]
+    pool[i] = pool[j]
+    pool[j] = tmp
+  }
+  return pool
 }
 
 export function createAiDriver(circuit, overrides = {}) {
@@ -268,7 +288,10 @@ export function createAiDriver(circuit, overrides = {}) {
     out.source = 'ai'
   }
 
-  function setDifficulty(difficultyId) {
+  function setDifficulty(difficultyId, paceOverride) {
+    if (Number.isFinite(paceOverride)) {
+      baseOverrides.pace = paceOverride
+    }
     const nextCfg = resolveAiConfig(difficultyId, baseOverrides)
     Object.assign(cfg, nextCfg)
     rebuildTargetSpeeds()
