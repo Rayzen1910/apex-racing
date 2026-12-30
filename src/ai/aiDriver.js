@@ -1,6 +1,6 @@
 // Pure-JS look-ahead racing line AI driver.
 // Zero Three.js, cannon-es, or DOM imports so Node unit tests run directly.
-// Emits unified input shape: { steer: -1..1, throttle: 0..1, brake: 0..1, handbrake: 0..1, reset, source: 'ai' }.
+// Emits unified input shape: { steer: -1..1, throttle: 0..1, brake: 0..1, handbrake: false..1, reset, source: 'ai' }.
 import { DIFFICULTY_IDS, DEFAULT_DIFFICULTY_ID, validateDifficultyId } from '../race/gameModes.js'
 
 const clamp = (v, a, b) => (v < a ? a : v > b ? b : v)
@@ -231,7 +231,7 @@ export function createAiDriver(circuit, overrides = {}) {
     steer: 0,
     throttle: 0,
     brake: 0,
-    handbrake: 0,
+    handbrake: false,
     reset: false,
     source: 'ai',
   }
@@ -299,7 +299,7 @@ export function createAiDriver(circuit, overrides = {}) {
     out.steer = 0
     out.throttle = 0
     out.brake = 0
-    out.handbrake = 0
+    out.handbrake = false
     out.reset = false
     out.source = 'ai'
   }
@@ -330,7 +330,7 @@ export function createAiDriver(circuit, overrides = {}) {
         out.steer = 0
         out.throttle = 0
         out.brake = 0
-        out.handbrake = 0
+        out.handbrake = false
         out.reset = true
         out.source = 'ai'
         return out
@@ -610,7 +610,7 @@ export function createAiDriver(circuit, overrides = {}) {
       }
     }
 
-    out.handbrake = 0
+    out.handbrake = false
     out.reset = false
     out.source = 'ai'
     return out

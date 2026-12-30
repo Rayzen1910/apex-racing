@@ -1051,8 +1051,8 @@ addEventListener('keydown', onGlobalKeydown)
 let input = controls.read()
 const GATED_INPUT = { throttle: 0, brake: 1, steer: 0, handbrake: false, overtake: false, reset: false, allowReverse: false, source: '' }
 const CRASH_CUT_INPUT = { throttle: 0, brake: 0.65, steer: 0, handbrake: false, overtake: false, reset: false, allowReverse: false, source: '' }
-const GATED_AI_INPUT = { throttle: 0, brake: 1, steer: 0, handbrake: 0, overtake: false, reset: false, allowReverse: false, source: 'ai' }
-const CRASH_CUT_AI_INPUT = { throttle: 0, brake: 0.65, steer: 0, handbrake: 0, overtake: false, reset: false, allowReverse: false, source: 'ai' }
+const GATED_AI_INPUT = { throttle: 0, brake: 1, steer: 0, handbrake: false, overtake: false, reset: false, allowReverse: false, source: 'ai' }
+const CRASH_CUT_AI_INPUT = { throttle: 0, brake: 0.65, steer: 0, handbrake: false, overtake: false, reset: false, allowReverse: false, source: 'ai' }
 const FWD_AXIS = new Vec3(0, 0, 1)
 const playerFwd = new Vec3(0, 0, 1)
 const aiFwd = new Vec3()
