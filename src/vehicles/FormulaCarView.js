@@ -1030,6 +1030,7 @@ export function createCarView(scene, cfg, livery = {}, options = {}) {
   const envBase = () => (activePreset.envMap ? (activePreset.envMapIntensity ?? 1.0) : 0.0)
 
   const useFlake = () => Boolean(activePreset.flakeClearcoat && shared.flakeNormalTex)
+  // Satin-matte carbon + metallic crimson livery, controlled clearcoat (no toy-gloss).
   const paintMat = (color, metalness = 0.44, roughness = 0.26) => trackMat(new MeshPhysicalMaterial({
     color,
     metalness,
@@ -1038,15 +1039,15 @@ export function createCarView(scene, cfg, livery = {}, options = {}) {
     clearcoatRoughness: ccRough(),
     clearcoatNormalMap: useFlake() ? shared.flakeNormalTex : null,
     clearcoatNormalScale: new Vector2(0.18, 0.18),
-    envMapIntensity: envBase() * 1.15,
+    envMapIntensity: envBase() * 1.05,
   }))
 
   const basePrimaryColor = new Color(livery.primary ?? 0xd7263d)
   const baseAccentColor = new Color(livery.accent ?? 0xf2f2f2)
   const scorchColor = new Color(0x141210)
-  const primaryMat = paintMat(basePrimaryColor.getHex(), 0.46, 0.25)
-  const accentMat = paintMat(baseAccentColor.getHex(), 0.22, 0.28)
-  const helmetMat = paintMat(livery.helmet ?? 0xf2f2f2, 0.18, 0.20)
+  const primaryMat = paintMat(basePrimaryColor.getHex(), 0.42, 0.30)
+  const accentMat = paintMat(baseAccentColor.getHex(), 0.24, 0.32)
+  const helmetMat = paintMat(livery.helmet ?? 0xf2f2f2, 0.18, 0.24)
   const mirrorHousingMat = primaryMat
   const glassMat = trackMat(new MeshPhysicalMaterial({
     color: 0x0b1220,
@@ -1083,9 +1084,9 @@ export function createCarView(scene, cfg, livery = {}, options = {}) {
     map: shared.carbon?.map ?? null,
     bumpMap: shared.carbon?.bumpMap ?? null,
     bumpScale: 0.008,
-    metalness: 0.28,
-    roughness: 0.42,
-    envMapIntensity: envBase() * 0.48,
+    metalness: 0.32,
+    roughness: 0.48,
+    envMapIntensity: envBase() * 0.52,
   }))
   const tyreMat = trackMat(new MeshStandardMaterial({
     color: 0x1d2026,
@@ -1163,11 +1164,31 @@ export function createCarView(scene, cfg, livery = {}, options = {}) {
     }))
     : null
 
+  // Crisp red dot-matrix LED rain light (dot grid emissive map; no neon blowout).
+  const rainLightTex = (() => {
+    if (typeof document === 'undefined') return null
+    const c = document.createElement('canvas')
+    c.width = 32; c.height = 16
+    const ctx = c.getContext('2d')
+    if (!ctx) return null
+    ctx.fillStyle = '#000'
+    ctx.fillRect(0, 0, 32, 16)
+    ctx.fillStyle = '#fff'
+    for (let y = 1; y < 16; y += 3) {
+      for (let x = 1; x < 32; x += 3) ctx.fillRect(x, y, 2, 2)
+    }
+    const t = new CanvasTexture(c)
+    t.colorSpace = SRGBColorSpace
+    t.needsUpdate = true
+    localTextures.push(t)
+    return t
+  })()
   const brakeLightMat = trackMat(new MeshStandardMaterial({
     color: 0x3b0a0e,
     emissive: 0xff1a2b,
     emissiveIntensity: 0.0,
-    roughness: 0.25,
+    emissiveMap: rainLightTex,
+    roughness: 0.28,
     metalness: 0.1,
   }))
   const brakeGlowMat = trackMat(new MeshStandardMaterial({
@@ -1177,6 +1198,32 @@ export function createCarView(scene, cfg, livery = {}, options = {}) {
     roughness: 0.45,
     metalness: 0.3,
   }))
+  // Vertical endplate LED strip texture (no neon blowout; restrained emissive)
+  const endplateLedTex = (() => {
+    if (typeof document === 'undefined') return null
+    const c = document.createElement('canvas')
+    c.width = 16; c.height = 128
+    const ctx = c.getContext('2d')
+    if (!ctx) return null
+    ctx.fillStyle = '#000'
+    ctx.fillRect(0, 0, 16, 128)
+    ctx.fillStyle = '#fff'
+    for (let y = 4; y < 124; y += 8) ctx.fillRect(3, y, 10, 4)
+    const t = new CanvasTexture(c)
+    t.colorSpace = SRGBColorSpace
+    t.needsUpdate = true
+    localTextures.push(t)
+    return t
+  })()
+  const endplateLedMat = trackMat(new MeshStandardMaterial({
+    color: 0x2a0a0e,
+    emissive: 0xff2a3c,
+    emissiveIntensity: 0.85,
+    emissiveMap: endplateLedTex,
+    roughness: 0.3,
+    metalness: 0.1,
+  }))
+  const endplateLedGeo = new PlaneGeometry(0.05, 0.46)
   const medicalLedMat = trackMat(new MeshStandardMaterial({
     color: 0x0b2e1e,
     emissive: 0x16c784,
@@ -1394,6 +1441,8 @@ export function createCarView(scene, cfg, livery = {}, options = {}) {
       for (const s of [-1, 1]) {
         add(g.rearEndplate, primaryMat, s * 0.67, 0.48, -2.22)
         add(g.rearPylon, carbonMat, s * 0.145, 0.34, -2.14)
+        const strip = add(endplateLedGeo, endplateLedMat, s * 0.705, 0.48, -2.22, bodyRoot, { cast: false, receive: false })
+        strip.rotation.y = s * Math.PI * 0.5
       }
 
       const ex = add(g.exhaustPipe, titaniumMat, 0, 0.155, -1.94)

@@ -25,8 +25,20 @@ def expect(g, name, predicate, timeout=8):
 
 def run(browser):
     errors = []
+    active_context = None
+    def wait_go(g, timeout=10000):
+        # Wait until the race countdown overlay hides so launch input isn't gated with brake=1.
+        try:
+            g.wait_for_selector('#countdown-overlay', state='hidden', timeout=timeout)
+        except Exception:
+            pass
     def page(init=None, auto_start=True, **kw):
+        nonlocal active_context
+        if active_context is not None:
+            active_context.close()
+            active_context = None
         context = browser.new_context(**kw)
+        active_context = context
         if init: context.add_init_script(init)
         g = context.new_page()
         g.on('console', lambda m: m.type in ('error', 'warning') and 'GPU stall' not in m.text and errors.append(m.text))
@@ -35,7 +47,8 @@ def run(browser):
         if auto_start:
             g.click('#menu-play')
             g.wait_for_selector('#main-menu', state='hidden')
-            g.wait_for_timeout(600)
+            wait_go(g)
+            g.wait_for_timeout(200)
         return g
     def touchpad(g):
         cdp = g.context.new_cdp_session(g)
@@ -59,7 +72,7 @@ def run(browser):
     g.click('#menu-controls'); g.wait_for_timeout(150)
     check('menu: CONTROLS opens settings panel', g.is_visible('#settings-panel'))
     g.click('#settings-btn'); g.wait_for_timeout(100)
-    g.click('#menu-play'); g.wait_for_selector('#main-menu', state='hidden'); g.wait_for_timeout(600)
+    g.click('#menu-play'); g.wait_for_selector('#main-menu', state='hidden'); wait_go(g); g.wait_for_timeout(200)
 
     check('desktop: no touch controls, help visible', g.locator('#t-throttle').count() == 0 and g.is_visible('#help'))
     g.keyboard.down('w'); expect(g, 'keyboard: W accelerates', lambda s: s['speed'] > 30 and s['thr'] == 100)
@@ -180,6 +193,9 @@ def run(browser):
         check(f'no scroll when swiping {label}', y == 0, y)
         g.evaluate('scrollTo(0, 0)')
     check('no console errors or warnings', not errors, errors[:5])
+    if active_context is not None:
+        active_context.close()
+        active_context = None
 
 server = subprocess.Popen(['node', str(ROOT / 'node_modules/vite/bin/vite.js'), 'preview', '--port', '4319', '--strictPort'], cwd=ROOT, stdout=subprocess.DEVNULL)
 try:

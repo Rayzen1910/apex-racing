@@ -187,7 +187,7 @@ test('phase 9.1 ultra tier preset fields, anisotropy clamping, and settings pers
   assert.equal(ultra.label, 'Ultra')
   assert.equal(ultra.pixelRatioCap, 2.0)
   assert.equal(ultra.shadows, true)
-  assert.equal(ultra.shadowMapSize, 2048)
+  assert.equal(ultra.shadowMapSize, 4096)
   assert.ok(ultra.shadowMapSize > high.shadowMapSize)
   assert.equal(ultra.useComposer, true)
   assert.equal(ultra.smaa, true)

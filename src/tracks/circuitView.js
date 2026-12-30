@@ -22,10 +22,9 @@ import {
 import { getQualityPreset } from '../effects/qualityTiers.js'
 import { createTrackAtmosphere } from './trackAtmosphere.js'
 
-function buildRibbon(points, innerOffset, outerOffset, y, colorFn = null, uvScaleV = 0.08) {
+function buildRibbon(points, innerOffset, outerOffset, innerY, outerY, colorFn = null, uvScaleV = 0.08) {
   const n = points.length
   const positions = []
-  const normals = []
   const uvs = []
   const colors = colorFn ? [] : null
   const indices = []
@@ -33,6 +32,10 @@ function buildRibbon(points, innerOffset, outerOffset, y, colorFn = null, uvScal
   const tmpColor = colorFn ? new Color() : null
   let dist = 0
 
+  // Segment end points (inner/outer) so normals can be derived from the actual
+  // sloped geometry instead of assuming flat (0,1,0) everywhere.
+  const inners = []
+  const outers = []
   for (let i = 0; i <= n; i++) {
     const p = points[i % n]
     if (i > 0) {
@@ -44,9 +47,14 @@ function buildRibbon(points, innerOffset, outerOffset, y, colorFn = null, uvScal
     const bx = p.x + p.nx * outerOffset
     const bz = p.z + p.nz * outerOffset
 
-    positions.push(ax, y, az, bx, y, bz)
-    normals.push(0, 1, 0, 0, 1, 0)
+    // Interpolate height across the strip so kerbs/runoff ramp seamlessly.
+    const ay = innerY
+    const by = outerY
+
+    positions.push(ax, ay, az, bx, by, bz)
     uvs.push(0, dist * uvScaleV, 1, dist * uvScaleV)
+    inners.push({ x: ax, y: ay, z: az })
+    outers.push({ x: bx, y: by, z: bz })
 
     if (colorFn) {
       colorFn(i % n, tmpColor)
@@ -57,6 +65,30 @@ function buildRibbon(points, innerOffset, outerOffset, y, colorFn = null, uvScal
       const base = i * 2
       indices.push(base, base + 1, base + 2, base + 1, base + 3, base + 2)
     }
+  }
+
+  const normals = new Float32Array(positions.length)
+  for (let i = 0; i <= n; i++) {
+    const in1 = inners[i]
+    const out1 = outers[i]
+    // Along-track direction from this segment's inner point to the next.
+    const in2 = inners[(i + 1) % (n + 1)]
+    const out2 = outers[(i + 1) % (n + 1)]
+    const along = new Vector3(in2.x - in1.x, in2.y - in1.y, in2.z - in1.z)
+    const across = new Vector3(out1.x - in1.x, out1.y - in1.y, out1.z - in1.z)
+    let nrm = new Vector3().crossVectors(along, across)
+    if (nrm.lengthSq() < 0.0001) nrm.set(0, 1, 0)
+    else {
+      nrm.normalize()
+      if (nrm.y < 0) nrm.negate()
+    }
+    const base = i * 6
+    normals[base] = nrm.x
+    normals[base + 1] = nrm.y
+    normals[base + 2] = nrm.z
+    normals[base + 3] = nrm.x
+    normals[base + 4] = nrm.y
+    normals[base + 5] = nrm.z
   }
 
   const geo = new BufferGeometry()
@@ -119,7 +151,7 @@ export function createCircuitView(circuit, options = {}) {
   const cz = bounds.centerZ
   const maxR = Math.hypot(bounds.halfX + 160, bounds.halfZ + 160) // center to geometry corner
   const grassGeo = trackGeo(new PlaneGeometry(terrainW, terrainD, terrainSegX, terrainSegZ))
-  const grassMat = trackMat(new MeshStandardMaterial({ color: 0x3a5f3c, metalness: 0.0, roughness: 0.92 }))
+  const grassMat = trackMat(new MeshStandardMaterial({ color: 0x5e6a32, metalness: 0.0, roughness: 0.92 }))
   const grass = new Mesh(grassGeo, grassMat)
   grass.rotation.x = -Math.PI / 2
   grass.position.set(cx, -0.02, cz)
@@ -140,8 +172,8 @@ export function createCircuitView(circuit, options = {}) {
     for (let i = 0; i < vertexCount; i++) {
       const d = Math.min(Math.hypot(baseWX[i] - cx, baseWZ[i] - cz) / maxR, 1)
       const t = d < 0.55 ? 0 : (d - 0.55) / 0.45
-      const h = -amp * (t * t)
-      posAttr.setZ(i, h) // world Y = -0.02 + h
+      const h = amp * (t * t)
+      posAttr.setZ(i, h) // world Y = -0.02 + h; corridor flat at -0.02, rising smoothly to rolling olive hills outward
     }
     posAttr.needsUpdate = true
     grassGeo.computeVertexNormals()
@@ -149,11 +181,11 @@ export function createCircuitView(circuit, options = {}) {
 
   // 2. Gravel runoff (left + right combined ribbon)
   const runoffMat = trackMat(new MeshStandardMaterial({ color: 0xb8a98a, metalness: 0.0, roughness: 0.95 }))
-  const gravelOuterMat = trackMat(new MeshStandardMaterial({ color: 0x9c8e71, metalness: 0.0, roughness: 0.98 }))
+  const gravelOuterMat = trackMat(new MeshStandardMaterial({ color: 0x2d442d, metalness: 0.0, roughness: 0.96 }))
   for (const side of [-1, 1]) {
     const inner = side * (kerbOffset - 0.1)
     const outer = side * (barrierOffset + 0.5)
-    const geo = trackGeo(buildRibbon(points, side > 0 ? inner : outer, side > 0 ? outer : inner, 0.005, null, 0.14))
+    const geo = trackGeo(buildRibbon(points, side > 0 ? inner : outer, side > 0 ? outer : inner, 0.005, 0.005, null, 0.14))
     const runoff = new Mesh(geo, runoffMat)
     runoff.receiveShadow = true
     group.add(runoff)
@@ -161,7 +193,7 @@ export function createCircuitView(circuit, options = {}) {
     // Outer gravel / service verge depth strip behind the barrier line
     const vergeIn = side * (barrierOffset + 0.4)
     const vergeOut = side * (barrierOffset + 3.4)
-    const vergeGeo = trackGeo(buildRibbon(points, side > 0 ? vergeIn : vergeOut, side > 0 ? vergeOut : vergeIn, -0.004, null, 0.12))
+    const vergeGeo = trackGeo(buildRibbon(points, side > 0 ? vergeIn : vergeOut, side > 0 ? vergeOut : vergeIn, -0.004, -0.004, null, 0.12))
     const verge = new Mesh(vergeGeo, gravelOuterMat)
     verge.receiveShadow = true
     group.add(verge)
@@ -171,7 +203,7 @@ export function createCircuitView(circuit, options = {}) {
   const parallaxUniforms = {
     uParallaxScale: { value: initialPreset.parallaxMapping ? 0.012 : 0.0 },
   }
-  const asphaltGeo = trackGeo(buildRibbon(points, -halfWidth, halfWidth, 0.015, null, 0.09))
+  const asphaltGeo = trackGeo(buildRibbon(points, -halfWidth, halfWidth, 0.015, 0.015, null, 0.09))
   const asphaltMat = trackMat(new MeshStandardMaterial({ color: 0x2b3038, metalness: 0.04, roughness: 0.84 }))
   asphaltMat.onBeforeCompile = (shader) => {
     shader.uniforms.uParallaxScale = parallaxUniforms.uParallaxScale
@@ -198,6 +230,24 @@ export function createCircuitView(circuit, options = {}) {
   asphalt.receiveShadow = true
   group.add(asphalt)
 
+  // Crisp white edge lines at both track borders (inside the kerbs).
+  const edgeLineMat = trackMat(new MeshBasicMaterial({ color: 0xffffff }))
+  for (const side of [-1, 1]) {
+    const inner = side * (halfWidth - 0.06)
+    const outer = side * (halfWidth - 0.32)
+    const geo = trackGeo(buildRibbon(points, inner, outer, 0.04, 0.04, null, 0.04))
+    const line = new Mesh(geo, edgeLineMat)
+    line.receiveShadow = true
+    group.add(line)
+  }
+
+  // Longitudinal rubbered racing line down the track center (subtle dark tint, not a flat black stripe).
+  const raceLineMat = trackMat(new MeshBasicMaterial({ color: 0x0c0e12, transparent: true, opacity: 0.22, depthWrite: false }))
+  const raceLineGeo = trackGeo(buildRibbon(points, -1.6, 1.6, 0.028, 0.028, null, 0.05))
+  const raceLine = new Mesh(raceLineGeo, raceLineMat)
+  raceLine.renderOrder = 1
+  group.add(raceLine)
+
   // 4. Alternating red/white kerbs (single material via vertexColors)
   const kerbMat = trackMat(new MeshStandardMaterial({ vertexColors: true, metalness: 0.02, roughness: 0.68 }))
   const kerbColorFn = (i, out) => {
@@ -206,7 +256,11 @@ export function createCircuitView(circuit, options = {}) {
   for (const side of [-1, 1]) {
     const inner = side * halfWidth
     const outer = side * kerbOffset
-    const geo = trackGeo(buildRibbon(points, side > 0 ? inner : outer, side > 0 ? outer : inner, 0.025, kerbColorFn, 0.16))
+    // Ramp kerb up from asphalt level at the track edge to kerb top at the outer edge.
+    // Order flips for side === -1 (inner/outer offsets are swapped), so mirror the heights.
+    const kInnerY = side > 0 ? 0.015 : 0.025
+    const kOuterY = side > 0 ? 0.025 : 0.015
+    const geo = trackGeo(buildRibbon(points, side > 0 ? inner : outer, side > 0 ? outer : inner, kInnerY, kOuterY, kerbColorFn, 0.16))
     const kerb = new Mesh(geo, kerbMat)
     kerb.receiveShadow = true
     group.add(kerb)
@@ -218,7 +272,7 @@ export function createCircuitView(circuit, options = {}) {
   }
   const leafUniforms = {
     uTranslucency: { value: initialPreset.leafTranslucency ? (initialPreset.id === 'ultra' ? 0.48 : 0.34) : 0.0 },
-    uSunDir: { value: new Vector3(30, 60, -20).normalize() },
+    uSunDir: { value: new Vector3(28, 24, -32).normalize() },
   }
   const waterUniforms = {
     uRippleTime: { value: 0 },
@@ -260,7 +314,7 @@ export function createCircuitView(circuit, options = {}) {
         vec3 h = normalize(uSunDir + v);
         float spec = pow(max(0.0, dot(n, h)), 48.0);
         vec3 deep = vec3(0.07, 0.16, 0.24);
-        vec3 sky = vec3(0.58, 0.74, 0.88);
+        vec3 sky = vec3(0.86, 0.76, 0.56);
         vec3 col = mix(deep, sky, clamp(fresnel * 0.85 + 0.18, 0.0, 1.0)) + vec3(1.0, 0.96, 0.88) * spec * 0.85;
         gl_FragColor = vec4(col, edge * 0.82);
       }
@@ -283,11 +337,13 @@ export function createCircuitView(circuit, options = {}) {
     const useMaps = Boolean(preset.proceduralTextures && textureSet && textureSet.active)
     const useWeathering = Boolean(useMaps && preset.trackWeathering)
     setTerrainHeight(preset.id === 'low' ? 0 : preset.id === 'medium' ? 2 : preset.id === 'high' ? 4 : 6)
-    applySurfaceMaps(grassMat, useMaps ? textureSet.get('grass') : null, 0x3a5f3c, { roughness: 0.92 })
+    applySurfaceMaps(grassMat, useMaps ? textureSet.get('grass') : null, 0x5e6a32, { roughness: 0.92 })
     applySurfaceMaps(runoffMat, useMaps ? textureSet.get('gravel') : null, 0xb8a98a, { roughness: 0.95 })
-    applySurfaceMaps(gravelOuterMat, useMaps ? textureSet.get('gravel') : null, 0x9c8e71, { roughness: 0.98 })
+    // Dark-green astroturf verge beyond the barrier line.
+    applySurfaceMaps(gravelOuterMat, useMaps ? textureSet.get('grass') : null, 0x2d442d, { roughness: 0.96 })
     applySurfaceMaps(asphaltMat, useWeathering ? textureSet.get('asphalt') : null, 0x2b3038, { roughness: 0.84 })
     applySurfaceMaps(kerbMat, useWeathering ? textureSet.get('kerb') : null, 0xffffff, { roughness: 0.68, useColorMap: false })
+    applySurfaceMaps(barrierMat, useMaps ? textureSet.get('concrete') : null, 0xd9e0e6, { roughness: 0.88 })
     windUniforms.uWindStrength.value = preset.windSway ? 0.28 : 0.0
     parallaxUniforms.uParallaxScale.value = preset.parallaxMapping ? 0.012 : 0.0
     leafUniforms.uTranslucency.value = preset.leafTranslucency ? (preset.id === 'ultra' ? 0.48 : 0.34) : 0.0
@@ -337,7 +393,7 @@ export function createCircuitView(circuit, options = {}) {
 
   // 7. Instanced track barrier walls (1 draw call for all Box barriers)
   const unitBarrierGeo = trackGeo(new BoxGeometry(1, 1, 1))
-  const barrierMat = trackMat(new MeshLambertMaterial({ color: 0xd9e0e6 }))
+  const barrierMat = trackMat(new MeshStandardMaterial({ color: 0xd9e0e6, metalness: 0.02, roughness: 0.88 }))
   const barrierMesh = new InstancedMesh(unitBarrierGeo, barrierMat, segments.length)
   const dummy = new Object3D()
   const cRed = new Color(0xe1062c)
@@ -460,22 +516,30 @@ export function createCircuitView(circuit, options = {}) {
     }
   }
 
-  // Infield islands & outer hill groves
-  const outerRingCount = 180
+  // Infield islands & outer hill groves — clustered in natural stands, not a uniform ring.
+  const groveCount = 54
   const safeR = Math.max(bounds.halfX, bounds.halfZ) + 42
-  for (let i = 0; i < outerRingCount; i++) {
-    const h0 = foliageHash(i * 43.1 + 1.7)
-    const h1 = foliageHash(i * 67.9 + 3.2)
-    const ang = (i / outerRingCount) * Math.PI * 2 + (h0 - 0.5) * 0.08
-    const r = safeR + h1 * 210
-    const tx = bounds.centerX + Math.cos(ang) * r
-    const tz = bounds.centerZ + Math.sin(ang) * r
-    if (minDistToTrack(tx, tz) < barrierOffset + 22) continue
-    const scale = 0.9 + h0 * 0.75
-    if (i % 3 !== 0) {
-      evergreenSpots.push({ x: tx, z: tz, scale, tint: h1 > 0.5 ? 0x244e25 : 0x2d5b2b })
-    } else {
-      broadleafSpots.push({ x: tx, z: tz, scale, tint: h1 > 0.5 ? 0x3e6f33 : 0x52823a })
+  for (let g = 0; g < groveCount; g++) {
+    const g0 = foliageHash(g * 43.1 + 1.7)
+    const g1 = foliageHash(g * 67.9 + 3.2)
+    const gAng = (g / groveCount) * Math.PI * 2 + (g0 - 0.5) * 0.12
+    const gR = safeR + 18 + g1 * 230
+    const gx = bounds.centerX + Math.cos(gAng) * gR
+    const gz = bounds.centerZ + Math.sin(gAng) * gR
+    const groveSize = 5 + Math.floor(g0 * 6)
+    for (let i = 0; i < groveSize; i++) {
+      const h0 = foliageHash(g * 91.7 + i * 13.3)
+      const h1 = foliageHash(g * 53.9 + i * 29.1)
+      const tx = gx + Math.cos(h0 * Math.PI * 2) * (4 + h1 * 24)
+      const tz = gz + Math.sin(h0 * Math.PI * 2) * (4 + h1 * 24)
+      if (minDistToTrack(tx, tz) < barrierOffset + 22) continue
+      const scale = 0.85 + h1 * 0.85
+      const tint = h1 > 0.66 ? 0x3e6f33 : h1 > 0.33 ? 0x2d5b2b : 0x244e25
+      if ((g + i) % 3 !== 0) {
+        evergreenSpots.push({ x: tx, z: tz, scale, tint })
+      } else {
+        broadleafSpots.push({ x: tx, z: tz, scale, tint: h1 > 0.5 ? 0x4b7f36 : 0x578a3c })
+      }
     }
   }
 

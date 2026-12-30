@@ -200,6 +200,37 @@ function createGantryBannerTexture() {
   })
 }
 
+function createTecproBarrierTexture() {
+  return makeSignTexture(256, 128, (ctx, w, h) => {
+    ctx.fillStyle = '#0b1118'
+    ctx.fillRect(0, 0, w, h)
+    ctx.strokeStyle = '#f1f5f9'
+    ctx.lineWidth = 5
+    ctx.strokeRect(8, 8, w - 16, h - 16)
+    ctx.fillStyle = '#e1062c'
+    ctx.font = 'bold 52px monospace'
+    ctx.textAlign = 'center'
+    ctx.textBaseline = 'middle'
+    ctx.fillText('TECPRO', w * 0.5, h * 0.5)
+    ctx.fillStyle = '#f1f5f9'
+    ctx.font = '11px monospace'
+    ctx.fillText('MODULAR BARRIER SYSTEM', w * 0.5, h * 0.72)
+  })
+}
+
+function createRollingShutterTexture() {
+  return makeSignTexture(256, 256, (ctx, w, h) => {
+    ctx.fillStyle = '#14181e'
+    ctx.fillRect(0, 0, w, h)
+    ctx.fillStyle = '#1f2630'
+    const slat = 16
+    for (let y = 0; y < h; y += slat) ctx.fillRect(0, y, w, slat - 3)
+    ctx.strokeStyle = '#0e1117'
+    ctx.lineWidth = 2
+    ctx.strokeRect(1, 1, w - 2, h - 2)
+  })
+}
+
 function createRailingBannerTexture(info) {
   return makeSignTexture(256, 48, (ctx, w, h) => {
     ctx.fillStyle = info.bg
@@ -790,7 +821,8 @@ export function createTrackAtmosphere(circuit, options = {}) {
   const concreteMat = trackMat(new MeshLambertMaterial({ color: 0x3b424d }))
   const darkSteelMat = trackMat(new MeshLambertMaterial({ color: 0x181d25 }))
   const lightSteelMat = trackMat(new MeshLambertMaterial({ color: 0x64748b }))
-  const roofMat = trackMat(new MeshLambertMaterial({ color: 0xe2e8f0 }))
+  // Dark charcoal corrugated grandstand roofs (golden-hour look).
+  const roofMat = trackMat(new MeshLambertMaterial({ color: 0x2a323c }))
   const redAccentMat = trackMat(new MeshLambertMaterial({ color: 0xe1062c }))
   const stairMat = trackMat(new MeshLambertMaterial({ color: 0x94a3b8 }))
   const whiteMat = trackMat(new MeshLambertMaterial({ color: 0xf1f5f9 }))
@@ -823,6 +855,7 @@ export function createTrackAtmosphere(circuit, options = {}) {
   const standRoofTransforms = []
   const standRailTransforms = []
   const standAccentTransforms = []
+  const standFlagTransforms = []
   const tierStepDepth = 1.6
   const tierStepHeight = 0.84
   const baseElevation = 0.8
@@ -1001,6 +1034,19 @@ export function createTrackAtmosphere(circuit, options = {}) {
     pushStandPart(standRoofTransforms, 0, totalHeight + 3.3, 1.1, gs.width + 1.6, 0.5, lowerDepth + 3.8, 0.08)
     pushStandPart(standAccentTransforms, 0, totalHeight + 2.85, lowerDepth * 0.5 + 2.75, gs.width + 1.7, 0.72, 0.38, 0, gs.accentColor)
 
+    // Roof-edge flags along the front roof edge.
+    const flagCount = Math.max(2, Math.floor(gs.width / 14))
+    for (let f = 0; f < flagCount; f++) {
+      const lx = -gs.width * 0.5 + ((f + 0.5) / flagCount) * gs.width
+      standFlagTransforms.push({
+        x: gs.x + lx * cosY + (lowerDepth * 0.5 + 2.95) * sinY,
+        y: totalHeight + 3.55,
+        z: gs.z - lx * sinY + (lowerDepth * 0.5 + 2.95) * cosY,
+        yaw: gs.yaw,
+        color: gs.accentColor ?? 0xf1f5f9,
+      })
+    }
+
     // Front safety railing bar + hanging banner slots along main & corner grandstands
     pushStandPart(standRailTransforms, 0, baseElevation + 0.9, lowerDepth * 0.5, gs.width, 0.2, 0.2)
 
@@ -1064,6 +1110,11 @@ export function createTrackAtmosphere(circuit, options = {}) {
   buildStandBatch(standRoofTransforms, roofMat)
   buildStandBatch(standRailTransforms, lightSteelMat)
   buildStandBatch(standAccentTransforms, standAccentMat, true)
+
+  // Roof-edge flags (one draw call).
+  const flagGeo = trackGeo(new PlaneGeometry(0.55, 0.75))
+  const flagMat = trackMat(new MeshBasicMaterial({ color: 0xffffff, vertexColors: true }))
+  buildStandBatch(standFlagTransforms, flagMat, true)
 
   // Instanced steel support trusses
   const trussGeo = trackGeo(new BoxGeometry(0.45, 1, 0.55))
@@ -1456,6 +1507,23 @@ export function createTrackAtmosphere(circuit, options = {}) {
   pitBody.position.set(0, building.height * 0.5, 0)
   pitGroup.add(pitBody)
 
+  // Open rolling shutters on the pit-garage front face, one per team bay.
+  const baySeg = building.length / TEAM_GARAGE_BAYS.length
+  const shutterGeo = trackGeo(new BoxGeometry(Math.max(0.4, baySeg - 0.6), building.height * 0.5, 0.05))
+  const shutterTex = trackTex(createRollingShutterTexture())
+  const shutterMat = trackMat(new MeshBasicMaterial({ map: shutterTex }))
+  const shutters = new InstancedMesh(shutterGeo, shutterMat, TEAM_GARAGE_BAYS.length)
+  for (let i = 0; i < TEAM_GARAGE_BAYS.length; i++) {
+    const lx = -building.length * 0.5 + (i + 0.5) * baySeg
+    dummy.position.set(lx, building.height * 0.28, building.depth * 0.5 + 0.06)
+    dummy.rotation.set(0, 0, 0)
+    dummy.updateMatrix()
+    shutters.setMatrixAt(i, dummy.matrix)
+  }
+  shutters.count = TEAM_GARAGE_BAYS.length
+  shutters.instanceMatrix.needsUpdate = true
+  pitGroup.add(shutters)
+
   // Upper hospitality terrace deck & awning overhang
   const pitDeckGeo = trackGeo(new BoxGeometry(building.length + 1.4, 0.42, 3.6))
   const pitDeck = new Mesh(pitDeckGeo, concreteMat)
@@ -1601,12 +1669,28 @@ export function createTrackAtmosphere(circuit, options = {}) {
   }
   group.add(canopyGroup)
 
-  // Crisp pit-lane exit blend line + pit speed-limit sign (80)
-  const exitStripGeo = trackGeo(new BoxGeometry(pitExitLine.width, 0.08, pitExitLine.length))
-  const exitStrip = new Mesh(exitStripGeo, whiteMat)
-  exitStrip.position.set(pitExitLine.x, 0.04, pitExitLine.z)
-  exitStrip.rotation.y = pitExitLine.yaw
-  group.add(exitStrip)
+  // Crisp red-white pit-lane edge line + pit speed-limit sign (80)
+  const exitSegGeo = trackGeo(new BoxGeometry(1.2, 0.08, 1.2))
+  const exitSegMat = trackMat(new MeshLambertMaterial({ color: 0xf1f5f9, vertexColors: true }))
+  const exitSegments = new InstancedMesh(exitSegGeo, exitSegMat, Math.max(1, Math.ceil(pitExitLine.length / 1.5)))
+  const segCount = exitSegments.count
+  const segLen = pitExitLine.length / segCount
+  const segCos = Math.cos(pitExitLine.yaw)
+  const segSin = Math.sin(pitExitLine.yaw)
+  for (let i = 0; i < segCount; i++) {
+    const lx = (i - segCount * 0.5 + 0.5) * segLen
+    const isRed = i % 2 === 0
+    dummy.position.set(pitExitLine.x + lx * segCos, 0.04, pitExitLine.z - lx * segSin)
+    dummy.rotation.set(0, pitExitLine.yaw, 0)
+    dummy.scale.set(1, 1, 1)
+    dummy.updateMatrix()
+    exitSegments.setMatrixAt(i, dummy.matrix)
+    exitSegments.setColorAt(i, tmpColor.setHex(isRed ? 0xe1062c : 0xf1f5f9))
+  }
+  exitSegments.count = segCount
+  exitSegments.instanceMatrix.needsUpdate = true
+  if (exitSegments.instanceColor) exitSegments.instanceColor.needsUpdate = true
+  group.add(exitSegments)
 
   const speedSignGroup = new Group()
   speedSignGroup.position.set(pitSpeedSign.x, 0, pitSpeedSign.z)
@@ -1935,6 +2019,25 @@ export function createTrackAtmosphere(circuit, options = {}) {
   if (tecproMesh.instanceColor) tecproMesh.instanceColor.needsUpdate = true
   group.add(tecproMesh)
 
+  // Fictional TECPRO branding printed on top face of each barrier module.
+  const tecproBrandTex = trackTex(createTecproBarrierTexture())
+  const tecproBrandGeo = trackGeo(new PlaneGeometry(0.72, 2.25))
+  const tecproBrandMat = trackMat(new MeshBasicMaterial({ map: tecproBrandTex, transparent: true, alphaTest: 0.05 }))
+  const tecproBrand = new InstancedMesh(tecproBrandGeo, tecproBrandMat, Math.max(1, layout.tecproBarriers.length))
+  dummy.rotation.order = 'YXZ'
+  for (let i = 0; i < layout.tecproBarriers.length; i++) {
+    const tb = layout.tecproBarriers[i]
+    dummy.position.set(tb.x, tb.height + 0.065, tb.z)
+    dummy.rotation.set(-Math.PI / 2, tb.yaw, 0)
+    dummy.scale.set(1, 1, 1)
+    dummy.updateMatrix()
+    tecproBrand.setMatrixAt(i, dummy.matrix)
+  }
+  dummy.rotation.order = 'XYZ'
+  tecproBrand.count = layout.tecproBarriers.length
+  tecproBrand.instanceMatrix.needsUpdate = true
+  group.add(tecproBrand)
+
   // ---------------------------------------------------------------------------
   // 8. Angled-top catch fencing (crisp mesh texture, no opaque black quads) + digital marshal panels
   // ---------------------------------------------------------------------------
@@ -2158,17 +2261,10 @@ export function createTrackAtmosphere(circuit, options = {}) {
   const cx = circuit.bounds.centerX
   const cz = circuit.bounds.centerZ
   const trackSafeR = Math.max(circuit.bounds.halfX, circuit.bounds.halfZ) + 48
-  const cGrass = new Color(0x3a5f3c)
-  const cSlope = new Color(0x4b6a47)
-  const cRock = new Color(0x64707d)
-  const cPeak = new Color(0xd6dee6)
-
-  let hillSeed = 31415
-  const hillRng = () => {
-    const x = Math.sin(hillSeed * 12.9898) * 43758.5453
-    hillSeed += 1
-    return x - Math.floor(x)
-  }
+  const cGrass = new Color(0x5e6a32)
+  const cSlope = new Color(0x6c7440)
+  const cLimestone = new Color(0x9a9380)
+  const cCrest = new Color(0xc4b796)
 
   for (let i = 0; i < hPos.count; i++) {
     const lx = hPos.getX(i)
@@ -2182,20 +2278,23 @@ export function createTrackAtmosphere(circuit, options = {}) {
       const angle = Math.atan2(lz, lx)
       const ridgeA = Math.sin(angle * 5.0 + 0.4) * 0.5 + 0.5
       const ridgeB = Math.cos(angle * 9.0 - 1.1) * 0.5 + 0.5
-      const noise = (Math.sin(wx * 0.0085) * Math.cos(wz * 0.0075) + Math.sin(wx * 0.021 + hillRng() * 0.5) * 0.5) * 0.5 + 0.5
-      const peakH = (42 + ridgeA * 56 + ridgeB * 38 + noise * 34) * (t * t * t)
+      // Smooth deterministic wave blend — no per-vertex random jitter so ridge normals stay clean.
+      const ridgeC = Math.sin(wx * 0.0085 + 0.7) * Math.cos(wz * 0.0075 - 0.3)
+      const detail = Math.sin(wx * 0.017 - wz * 0.013) * 0.35
+      const noise = (ridgeC + detail) * 0.5 + 0.5
+      const peakH = (40 + ridgeA * 52 + ridgeB * 34 + noise * 28) * (t * t * t)
       y = peakH - 0.18
     }
     hPos.setY(i, y)
 
     if (y < 6) {
       tmpColor.copy(cGrass)
-    } else if (y < 38) {
-      tmpColor.copy(cGrass).lerp(cSlope, (y - 6) / 32)
-    } else if (y < 88) {
-      tmpColor.copy(cSlope).lerp(cRock, (y - 38) / 50)
+    } else if (y < 36) {
+      tmpColor.copy(cGrass).lerp(cSlope, (y - 6) / 30)
+    } else if (y < 82) {
+      tmpColor.copy(cSlope).lerp(cLimestone, (y - 36) / 46)
     } else {
-      tmpColor.copy(cRock).lerp(cPeak, Math.min(1, (y - 88) / 48))
+      tmpColor.copy(cLimestone).lerp(cCrest, Math.min(1, (y - 82) / 46))
     }
     hCol[i * 3 + 0] = tmpColor.r
     hCol[i * 3 + 1] = tmpColor.g
@@ -2215,27 +2314,45 @@ export function createTrackAtmosphere(circuit, options = {}) {
     color: 0xffffff,
     map: skylineTex,
   }))
-  // Expand skyline into a rich distant 360 city band + rooftop antennas
+  // Expand skyline into clustered coastal city districts + rooftop antennas
   const skylineList = []
-  const cityCount = 34
   const cityBaseR = Math.max(circuit.bounds.halfX, circuit.bounds.halfZ) + 95
-  for (let i = 0; i < cityCount; i++) {
-    const angle = (i / cityCount) * Math.PI * 2 + 0.08
-    const r = cityBaseR + (deterministicHash(i * 19.3) * 85)
-    const x = cx + Math.cos(angle) * r
-    const z = cz + Math.sin(angle) * r
-    const width = 18 + deterministicHash(i * 7.1) * 26
-    const depth = 16 + deterministicHash(i * 11.9) * 20
-    const height = 34 + deterministicHash(i * 23.7) * 78
-    skylineList.push({
-      x,
-      z,
-      yaw: -angle,
-      width,
-      depth,
-      height,
-      shade: i % 3 === 0 ? 0xc8daec : (i % 3 === 1 ? 0xaec4db : 0xdfe9f3),
-    })
+  // Cluster skyline into coastal city districts with open horizon gaps between clusters.
+  const districts = [
+    { angle: -0.35, spread: 0.72, count: 14, hBoost: 1.25 }, // financial downtown
+    { angle: 1.85, spread: 0.65, count: 11, hBoost: 0.92 },  // midtown waterfront
+    { angle: 3.95, spread: 0.58, count: 9, hBoost: 0.78 },   // harbour towers
+  ]
+  let bIdx = 0
+  for (const dist of districts) {
+    for (let i = 0; i < dist.count; i++) {
+      const h0 = deterministicHash(bIdx * 13.7 + 1.1)
+      const h1 = deterministicHash(bIdx * 19.3 + 2.7)
+      const h2 = deterministicHash(bIdx * 23.7 + 4.3)
+      const h3 = deterministicHash(bIdx * 7.1 + 0.5)
+      const h4 = deterministicHash(bIdx * 11.9 + 3.1)
+      // Gaussian-ish bias toward district core for taller skyline peaks
+      const offset = ((h0 + deterministicHash(bIdx * 29.1)) * 0.5 - 0.5) * 2.0
+      const angle = dist.angle + offset * dist.spread
+      const r = cityBaseR + 110 + h1 * 150 + (1 - Math.abs(offset)) * 30
+      const x = cx + Math.cos(angle) * r
+      const z = cz + Math.sin(angle) * r
+      const coreFactor = Math.max(0.35, 1.0 - Math.abs(offset) * 0.65)
+      const width = 18 + h3 * 26
+      const depth = 16 + h4 * 22
+      // Keep skyline low and hazy on horizon; rolling tree groves carry the outer area.
+      const height = (16 + h2 * 52) * dist.hBoost * coreFactor
+      skylineList.push({
+        x,
+        z,
+        yaw: -angle + (h0 - 0.5) * 0.35,
+        width,
+        depth,
+        height,
+        shade: bIdx % 3 === 0 ? 0xc8daec : (bIdx % 3 === 1 ? 0xaec4db : 0xdfe9f3),
+      })
+      bIdx++
+    }
   }
   const skylineGeo = trackGeo(new BoxGeometry(1, 1, 1))
   const skylineMesh = new InstancedMesh(skylineGeo, skylineMat, skylineList.length)
@@ -2484,6 +2601,157 @@ export function createTrackAtmosphere(circuit, options = {}) {
   group.add(serviceGroup)
 
   // ---------------------------------------------------------------------------
+  // 13c. Functional GP Midground (service road, GA viewing berms, broadcast compound, parking)
+  // Fills non-grandstand zones with authentic motorsport infrastructure instead of empty grass.
+  // ---------------------------------------------------------------------------
+  const venueGroup = new Group()
+  venueGroup.name = 'gpFunctionalMidground'
+  const vPts = circuit.points
+  const vLen = vPts.length
+  const vBarrier = circuit.barrierOffset ?? (circuit.halfWidth + 5)
+
+  // A. Continuous outer perimeter service road ribbon (1 draw call)
+  if (vLen >= 8) {
+    const rPos = []
+    const rNorm = []
+    const rIdx = []
+    const rIn = vBarrier + 5.8
+    const rOut = vBarrier + 9.2
+    for (let i = 0; i <= vLen; i++) {
+      const p = vPts[i % vLen]
+      rPos.push(
+        p.x + p.nx * rIn, 0.008, p.z + p.nz * rIn,
+        p.x + p.nx * rOut, 0.008, p.z + p.nz * rOut
+      )
+      rNorm.push(0, 1, 0, 0, 1, 0)
+      if (i < vLen) {
+        const b = i * 2
+        rIdx.push(b, b + 1, b + 2, b + 1, b + 3, b + 2)
+      }
+    }
+    const srvGeo = trackGeo(new BufferGeometry())
+    srvGeo.setAttribute('position', new Float32BufferAttribute(rPos, 3))
+    srvGeo.setAttribute('normal', new Float32BufferAttribute(rNorm, 3))
+    srvGeo.setIndex(rIdx)
+    const srvMat = trackMat(new MeshLambertMaterial({ color: 0x3f4752 }))
+    const srvRoad = new Mesh(srvGeo, srvMat)
+    srvRoad.receiveShadow = true
+    venueGroup.add(srvRoad)
+  }
+
+  // B. General Admission (GA) grass viewing berms + fan canopies along open sections (2 draw calls)
+  const bermCount = 14
+  const bermGeo = trackGeo(new BoxGeometry(28, 3.6, 11))
+  const bermMat = trackMat(new MeshLambertMaterial({ color: 0x456b43 }))
+  const bermMesh = new InstancedMesh(bermGeo, bermMat, bermCount)
+  const umbGeo = trackGeo(new CylinderGeometry(0.1, 2.2, 1.1, 6))
+  const umbMat = trackMat(new MeshLambertMaterial({ color: 0xffffff }))
+  const umbMesh = new InstancedMesh(umbGeo, umbMat, bermCount * 3)
+  const umbPalette = [0xe1062c, 0xf8fafc, 0x38bdf8, 0xf59e0b, 0x10b981]
+  let umbIdx = 0
+  for (let i = 0; i < bermCount; i++) {
+    const pIdx = Math.floor(((i + 0.35) / bermCount) * vLen) % vLen
+    const p = vPts[pIdx]
+    const side = (i % 2 === 0) ? 1 : -1
+    const off = vBarrier + 24 + deterministicHash(i * 9.3) * 10
+    const bx = p.x + p.nx * off * side
+    const bz = p.z + p.nz * off * side
+    const yaw = Math.atan2(p.tx, p.tz)
+    dummy.position.set(bx, 1.3, bz)
+    dummy.rotation.set(0, yaw, 0)
+    dummy.scale.set(0.9 + deterministicHash(i * 5.7) * 0.55, 0.7 + deterministicHash(i * 11.1) * 0.45, 1)
+    dummy.updateMatrix()
+    bermMesh.setMatrixAt(i, dummy.matrix)
+
+    for (let u = -1; u <= 1; u++) {
+      const lx = u * 6.5
+      const ux = bx + p.tx * lx
+      const uz = bz + p.tz * lx
+      dummy.position.set(ux, 3.6 + deterministicHash(i * 17.3 + u * 3.1) * 0.5, uz)
+      dummy.rotation.set(0, yaw + u * 0.4, 0)
+      dummy.scale.setScalar(1.0)
+      dummy.updateMatrix()
+      umbMesh.setMatrixAt(umbIdx, dummy.matrix)
+      tmpColor.setHex(umbPalette[(i + u + 5) % umbPalette.length])
+      umbMesh.setColorAt(umbIdx, tmpColor)
+      umbIdx++
+    }
+  }
+  bermMesh.instanceMatrix.needsUpdate = true
+  umbMesh.instanceMatrix.needsUpdate = true
+  if (umbMesh.instanceColor) umbMesh.instanceColor.needsUpdate = true
+  venueGroup.add(bermMesh, umbMesh)
+
+  // C. Broadcast / TV compound trucks + support canopies (2 draw calls)
+  const truckCount = 10
+  const truckGeo = trackGeo(new BoxGeometry(3.1, 3.8, 12.2))
+  const truckMat = trackMat(new MeshLambertMaterial({ color: 0xffffff }))
+  const truckMesh = new InstancedMesh(truckGeo, truckMat, truckCount)
+  const truckColors = [0xf1f5f9, 0x1e293b, 0xe1062c, 0xf8fafc, 0x0f172a]
+  const compBaseIdx = Math.floor(vLen * 0.14) % vLen
+  const compPt = vPts[compBaseIdx]
+  const compX = compPt.x - compPt.nx * (vBarrier + 36)
+  const compZ = compPt.z - compPt.nz * (vBarrier + 36)
+  const compYaw = Math.atan2(compPt.tx, compPt.tz)
+  for (let i = 0; i < truckCount; i++) {
+    const row = Math.floor(i / 5)
+    const col = i % 5
+    const alongOff = (col - 2) * 5.2
+    const crossOff = row * 16.5
+    const tx = compX + compPt.tx * alongOff - compPt.nx * crossOff
+    const tz = compZ + compPt.tz * alongOff - compPt.nz * crossOff
+    dummy.position.set(tx, 1.9, tz)
+    dummy.rotation.set(0, compYaw, 0)
+    dummy.scale.set(1, 1, 1)
+    dummy.updateMatrix()
+    truckMesh.setMatrixAt(i, dummy.matrix)
+    tmpColor.setHex(truckColors[i % truckColors.length])
+    truckMesh.setColorAt(i, tmpColor)
+  }
+  truckMesh.instanceMatrix.needsUpdate = true
+  if (truckMesh.instanceColor) truckMesh.instanceColor.needsUpdate = true
+  venueGroup.add(truckMesh)
+
+  // D. Structured spectator/paddock parking apron + rows of parked cars (2 draw calls)
+  const parkIdx = Math.floor(vLen * 0.62) % vLen
+  const parkPt = vPts[parkIdx]
+  const parkX = parkPt.x + parkPt.nx * (vBarrier + 44)
+  const parkZ = parkPt.z + parkPt.nz * (vBarrier + 44)
+  const parkYaw = Math.atan2(parkPt.tx, parkPt.tz)
+  const apronGeo = trackGeo(new BoxGeometry(48, 0.12, 34))
+  const apronMat = trackMat(new MeshLambertMaterial({ color: 0x383f4a }))
+  const apronMesh = new Mesh(apronGeo, apronMat)
+  apronMesh.position.set(parkX, 0.04, parkZ)
+  apronMesh.rotation.y = parkYaw
+  venueGroup.add(apronMesh)
+
+  const carCount = 24
+  const pCarGeo = trackGeo(new BoxGeometry(2.0, 1.35, 4.4))
+  const pCarMat = trackMat(new MeshLambertMaterial({ color: 0xffffff }))
+  const pCarMesh = new InstancedMesh(pCarGeo, pCarMat, carCount)
+  const pCarColors = [0xdbe4ee, 0x334155, 0x991b1b, 0x1e3a5f, 0x475569, 0x64748b, 0xe5e7eb]
+  for (let i = 0; i < carCount; i++) {
+    const row = Math.floor(i / 8)
+    const col = i % 8
+    const lx = (col - 3.5) * 4.4
+    const lz = (row - 1) * 9.5
+    const wx = parkX + parkPt.tx * lx + parkPt.nx * lz
+    const wz = parkZ + parkPt.tz * lx + parkPt.nz * lz
+    dummy.position.set(wx, 0.72, wz)
+    dummy.rotation.set(0, parkYaw, 0)
+    dummy.scale.set(1, 1, 1)
+    dummy.updateMatrix()
+    pCarMesh.setMatrixAt(i, dummy.matrix)
+    tmpColor.setHex(pCarColors[i % pCarColors.length])
+    pCarMesh.setColorAt(i, tmpColor)
+  }
+  pCarMesh.instanceMatrix.needsUpdate = true
+  if (pCarMesh.instanceColor) pCarMesh.instanceColor.needsUpdate = true
+  venueGroup.add(pCarMesh)
+
+  group.add(venueGroup)
+
+  // ---------------------------------------------------------------------------
   // 14. Taller trackside floodlights (InstancedMesh poles + heads)
   // ---------------------------------------------------------------------------
   const flPoleGeo = trackGeo(new CylinderGeometry(0.18, 0.28, 12.5, 6))
@@ -2538,6 +2806,7 @@ export function createTrackAtmosphere(circuit, options = {}) {
     skylineGroup.visible = d.skyline || tier === 'medium'
     landmarksGroup.visible = d.canopyTents
     serviceGroup.visible = d.canopyTents
+    venueGroup.visible = d.canopyTents
 
     tireMesh.count = d.tireStacks
       ? Math.max(0, Math.round(layout.tireStacks.length * d.tireStackScale) * 2)

@@ -50,7 +50,7 @@ button:focus-visible,select:focus-visible,input:focus-visible{outline:2px solid 
 
 /* Telemetry HUD: Top-left timing strip (#hud-top) + Bottom-left dash pod (#dash) */
 .hud-touch-wrap{display:contents}
-#hud-top{position:fixed;left:16px;top:calc(16px + env(safe-area-inset-top));background:rgba(14,17,22,.88);border:1px solid var(--hairline);border-radius:var(--radius);padding:10px 14px;display:flex;flex-direction:column;gap:8px;font-variant-numeric:tabular-nums;pointer-events:none}
+#hud-top{position:fixed;left:16px;top:calc(16px + env(safe-area-inset-top));background:rgba(14,17,22,.82);backdrop-filter:blur(10px);border:1px solid var(--hairline);border-radius:var(--radius);padding:10px 14px;display:flex;flex-direction:column;gap:8px;font-variant-numeric:tabular-nums;pointer-events:none}
 #mode-row{display:flex;flex-wrap:wrap;align-items:center;gap:6px;font:500 11px/1.2 var(--font-mono);letter-spacing:.04em;color:var(--text-muted);margin:0;padding:0;border:0}
 #mode-label{padding:2px 6px;border-radius:var(--radius-sm);background:var(--bg-slate);border:1px solid var(--hairline);color:var(--text-primary);font:600 10px/1.2 var(--font-mono);letter-spacing:.08em;text-transform:uppercase}
 #mode-row b{font:700 11px/1.2 var(--font-mono);color:var(--text-primary)}
@@ -64,9 +64,8 @@ button:focus-visible,select:focus-visible,input:focus-visible{outline:2px solid 
 #laptime{color:var(--text-primary)}
 #bestlap{color:var(--green-text)}
 #totaltime{color:var(--text-muted)}
-#dash{position:fixed;left:16px;bottom:calc(16px + env(safe-area-inset-bottom));background:rgba(14,17,22,.88);border:1px solid var(--hairline);border-radius:var(--radius);padding:12px 14px;width:336px;display:flex;flex-direction:column;gap:8px;font-variant-numeric:tabular-nums;transition:border-color var(--ease-ui);pointer-events:none}
+#dash{position:fixed;left:16px;bottom:calc(16px + env(safe-area-inset-bottom));background:rgba(14,17,22,.82);backdrop-filter:blur(10px);border:1px solid var(--hairline);border-radius:var(--radius);padding:12px 14px;width:336px;display:flex;flex-direction:column;gap:8px;font-variant-numeric:tabular-nums;transition:border-color var(--ease-ui);pointer-events:none}
 #dash.is-redline{border-color:var(--crimson)}
-#dash.is-redline #rpm-fill{background:var(--crimson)}
 .dash-top{display:flex;align-items:flex-end;justify-content:space-between;gap:12px}
 .dash-speed-wrap{display:flex;align-items:baseline;gap:6px}
 #dash #speed{font:700 44px/.92 var(--font-mono);letter-spacing:-.02em;color:var(--text-primary)}
@@ -76,9 +75,15 @@ button:focus-visible,select:focus-visible,input:focus-visible{outline:2px solid 
 #dash #gear.is-reverse{color:var(--amber)}
 .dash-rpm-head{display:flex;align-items:center;justify-content:space-between}
 #rpm-readout{font:500 10px/1 var(--font-mono);color:var(--text-muted)}
-#rpm-track{position:relative;height:10px;background:var(--bg-elevated);border:1px solid var(--hairline);border-radius:var(--radius-sm);overflow:hidden;margin:0}
-#rpm-track::after{content:'';position:absolute;inset:0;background:repeating-linear-gradient(90deg,transparent 0,transparent calc(6.25% - 3px),rgba(14,17,22,.96) calc(6.25% - 3px),rgba(14,17,22,.96) 6.25%);pointer-events:none}
-#rpm-fill{height:100%;width:0%;background:var(--green);transition:width 60ms linear,background-color 80ms ease-out}
+#rpm-track{position:relative;display:flex;gap:3px;height:12px;background:transparent;border:0;border-radius:0;overflow:hidden;margin:0}
+#rpm-track::after{content:none}
+.rpm-seg{flex:1;height:100%;border-radius:1px;background:var(--bg-elevated);transition:background-color 60ms linear}
+.rpm-seg.is-lit{background:var(--green)}
+.rpm-seg.is-lit.is-mid{background:#D8F27C}
+.rpm-seg.is-lit.is-top{background:#F3F5F8}
+.rpm-seg.is-lit.is-red{background:var(--crimson)}
+#dash.is-redline .rpm-seg.is-lit.is-red{box-shadow:0 0 8px rgba(225,6,44,.7)}
+#rpm-fill{display:none}
 #ers-row{display:flex;flex-wrap:wrap;align-items:center;gap:5px 6px;margin-top:-2px;font-variant-numeric:tabular-nums}
 #ers-pill{display:inline-flex;align-items:center;justify-content:center;min-width:28px;padding:2px 5px;border-radius:var(--radius);border:1px solid var(--hairline);background:var(--bg-slate);color:var(--text-muted);font:800 9px/1 var(--font-mono);letter-spacing:.08em;flex-shrink:0}
 #ers-pill.is-ov{background:var(--amber);border-color:var(--amber);color:var(--bg-carbon)}
@@ -118,8 +123,10 @@ button:focus-visible,select:focus-visible,input:focus-visible{outline:2px solid 
 #thr-bar{height:100%;width:0%;background:var(--green)}
 #brk-bar{height:100%;width:0%;background:var(--crimson)}
 #dash input[type=range]{width:100%;margin:0}
-#src{display:flex;align-items:center;gap:6px;padding-top:6px;border-top:1px solid var(--hairline);font:500 10px/1.2 var(--font-mono);letter-spacing:.06em;text-transform:uppercase;color:var(--text-muted);margin:0}
+#src{display:flex;align-items:center;justify-content:space-between;gap:8px;padding-top:6px;border-top:1px solid var(--hairline);font:500 10px/1.2 var(--font-mono);letter-spacing:.06em;text-transform:uppercase;color:var(--text-muted);margin:0}
 #src::before{content:'';display:inline-block;width:6px;height:6px;border-radius:var(--radius-sm);background:var(--green);flex-shrink:0}
+.hud-chip{display:inline-flex;align-items:center;gap:4px;padding:2px 6px;border-radius:var(--radius-sm);border:1px solid var(--hairline);background:var(--bg-slate);color:var(--text-primary);font:700 9px/1 var(--font-mono);letter-spacing:.08em}
+.hud-chip b{color:var(--green-text);font-weight:700}
 #lapvalid{display:inline-block;padding:2px 5px;border-radius:var(--radius-sm);font:700 10px/1 var(--font-mono);letter-spacing:.08em}
 #lapvalid.valid{background:var(--green-tint);color:var(--green-text);border:1px solid rgba(22,199,132,.45)}
 #lapvalid.invalid{background:var(--crimson-tint);color:#FF7D91;border:1px solid rgba(225,6,44,.55)}
@@ -284,6 +291,12 @@ body.touch #settings-panel{max-height:calc(100dvh - 112px - env(safe-area-inset-
 #countdown-text.go{color:var(--green)}
 .countdown-hold{padding:4px 12px;border-radius:var(--radius);background:rgba(14,17,22,.9);border:1px solid var(--hairline);font:600 10px/1 var(--font-mono);letter-spacing:.14em;text-transform:uppercase;color:var(--text-muted)}
 .countdown-hold[hidden]{display:none}
+.countdown-corner{position:fixed;bottom:calc(20px + env(safe-area-inset-bottom));font:700 11px/1 var(--font-mono);letter-spacing:.14em;text-transform:uppercase;color:var(--text-primary);text-shadow:0 1px 6px rgba(0,0,0,.65)}
+.countdown-corner-bl{left:20px;padding-left:10px;border-left:3px solid var(--crimson)}
+.countdown-corner-br{right:20px;display:flex;gap:10px;color:var(--text-muted)}
+.countdown-corner-br span{font:800 30px/1 var(--font-display);letter-spacing:.02em}
+.countdown-corner-br span:last-child{color:var(--green-text)}
+@media (max-width:520px){.countdown-corner{font-size:9px}.countdown-corner-br span{font-size:20px}}
 
 /* TV Broadcast Pre-Race Intro Lower-Third */
 #intro-overlay{position:fixed;inset:0;z-index:19;display:flex;align-items:flex-end;justify-content:space-between;padding:0 24px calc(36px + env(safe-area-inset-bottom));cursor:pointer;touch-action:manipulation;pointer-events:auto;background:linear-gradient(180deg,transparent 58%,rgba(14,17,22,.48) 100%)}

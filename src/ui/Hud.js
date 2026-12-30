@@ -22,7 +22,7 @@ export function createHud(root) {
         <div class="dash-gear-box"><span class="hud-k">GEAR</span><b id="gear">1</b></div>
       </div>
       <div class="dash-rpm-head"><span class="hud-k">RPM</span><span id="rpm-readout"><span id="rpm">0</span> rpm</span></div>
-      <div id="rpm-track"><div id="rpm-fill"></div></div>
+      <div id="rpm-track" aria-label="Engine RPM"><div id="rpm-fill"></div><i class="rpm-seg"></i><i class="rpm-seg"></i><i class="rpm-seg"></i><i class="rpm-seg"></i><i class="rpm-seg"></i><i class="rpm-seg"></i><i class="rpm-seg"></i><i class="rpm-seg"></i><i class="rpm-seg"></i><i class="rpm-seg"></i><i class="rpm-seg"></i><i class="rpm-seg"></i><i class="rpm-seg"></i><i class="rpm-seg"></i><i class="rpm-seg"></i><i class="rpm-seg"></i><i class="rpm-seg"></i><i class="rpm-seg"></i></div>
       <div id="ers-row" aria-label="Overtake battery">
         <span id="ers-pill" class="is-idle">ERS</span>
         <div id="ers-track"><div id="ers-fill"></div></div>
@@ -49,7 +49,7 @@ export function createHud(root) {
           <input id="str" type="range" min="-1" max="1" step="0.01" disabled>
         </div>
       </div>
-      <div id="src"></div>
+      <div id="src"><span class="hud-chip">INPUT <b id="hud-input">KEYBOARD</b></span><span class="hud-chip">TCS <b id="hud-tcs">ON</b></span></div>
     </div>
   </div>
   <div id="damage-pill" hidden role="status" aria-live="polite"></div>
@@ -61,8 +61,9 @@ export function createHud(root) {
     'tyre-pill', 'tyre-fill', 'tyre-pct', 'tyre-note',
     'thr', 'thr-bar', 'brk', 'brk-bar', 'str',
     'lap', 'lap-total', 'cp', 'laptime', 'bestlap', 'totaltime',
-    'src', 'damage-pill', 'debug',
+    'src', 'hud-input', 'hud-tcs', 'damage-pill', 'debug',
   ]) el[id] = root.querySelector('#' + id)
+  const rpmSegs = Array.from(root.querySelectorAll('.rpm-seg'))
   const onKey = (e) => { if (e.code === 'KeyH') el.debug.hidden = !el.debug.hidden }
   addEventListener('keydown', onKey)
   const shown = {}
@@ -80,6 +81,12 @@ export function createHud(root) {
       if (shown._rpmPct !== rpmPct) {
         shown._rpmPct = rpmPct
         el['rpm-fill'].style.width = rpmPct + '%'
+        const lit = Math.ceil((rpmPct / 100) * rpmSegs.length)
+        for (let i = 0; i < rpmSegs.length; i++) {
+          const on = i < lit
+          const cls = on ? (i >= 15 ? 'rpm-seg is-lit is-red' : i >= 10 ? 'rpm-seg is-lit is-top' : i >= 5 ? 'rpm-seg is-lit is-mid' : 'rpm-seg is-lit') : 'rpm-seg'
+          if (rpmSegs[i].className !== cls) rpmSegs[i].className = cls
+        }
       }
       const isRedline = rpmPct >= 90
       if (shown._redline !== isRedline) {
@@ -96,7 +103,10 @@ export function createHud(root) {
         el.brk.textContent = shown.brk = brkPct
         el['brk-bar'].style.width = brkPct + '%'
       }
-      set('str', Math.round(s.steer * 50) / 50, 'value'); set('src', 'Input: ' + source)
+      set('str', Math.round(s.steer * 50) / 50, 'value')
+      const srcLabel = String(source || 'KEYBOARD').toUpperCase().includes('TOUCH') ? 'TOUCH' : String(source || 'KEYBOARD').toUpperCase()
+      set('hud-input', srcLabel)
+      set('hud-tcs', 'ON')
       if (raceState) {
         const lap = raceState.currentLap ?? raceState.lap ?? 1
         set('lap', lap)

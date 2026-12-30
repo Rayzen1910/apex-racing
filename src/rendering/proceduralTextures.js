@@ -6,6 +6,8 @@ import { getQualityPreset } from '../effects/qualityTiers.js'
 export const TEXTURE_PRESETS = Object.freeze({
   asphalt: Object.freeze({
     size: 256,
+    hdSize: 2048,
+    mediumSize: 2048,
     repeatX: 1,
     repeatY: 1,
     baseColor: Object.freeze([44, 49, 58]),
@@ -15,6 +17,8 @@ export const TEXTURE_PRESETS = Object.freeze({
   }),
   gravel: Object.freeze({
     size: 256,
+    hdSize: 1024,
+    mediumSize: 1024,
     repeatX: 2,
     repeatY: 1,
     baseColor: Object.freeze([182, 166, 134]),
@@ -24,15 +28,19 @@ export const TEXTURE_PRESETS = Object.freeze({
   }),
   grass: Object.freeze({
     size: 256,
+    hdSize: 2048,
+    mediumSize: 1024,
     repeatX: 18,
     repeatY: 18,
-    baseColor: Object.freeze([58, 95, 60]),
+    baseColor: Object.freeze([94, 104, 50]),
     roughnessMin: 0.82,
     roughnessMax: 0.96,
     bumpScale: 0.04,
   }),
   kerb: Object.freeze({
     size: 128,
+    hdSize: 512,
+    mediumSize: 512,
     repeatX: 1,
     repeatY: 1,
     baseColor: Object.freeze([242, 244, 247]),
@@ -42,6 +50,8 @@ export const TEXTURE_PRESETS = Object.freeze({
   }),
   concrete: Object.freeze({
     size: 256,
+    hdSize: 1024,
+    mediumSize: 1024,
     repeatX: 2,
     repeatY: 1,
     baseColor: Object.freeze([176, 182, 190]),
@@ -50,6 +60,14 @@ export const TEXTURE_PRESETS = Object.freeze({
     bumpScale: 0.032,
   }),
 })
+
+// Runtime canvas resolution ramps per tier (base `size` stays the small legacy floor).
+export function resolveTextureSize(surfaceKey, tier) {
+  const cfg = TEXTURE_PRESETS[surfaceKey]
+  if (!cfg || !getQualityPreset(tier).proceduralTextures) return 0
+  if (tier === 'medium') return cfg.mediumSize ?? cfg.size
+  return cfg.hdSize ?? cfg.size
+}
 
 export function resolveAnisotropy(tier, maxAnisotropy = 1) {
   const preset = getQualityPreset(tier)
@@ -92,9 +110,9 @@ function wrapTexture(canvas, { repeatX, repeatY, isColor, anisotropy }) {
   return tex
 }
 
-function buildSurfaceMaps(surfaceKey, anisotropy, canvasFactory) {
+function buildSurfaceMaps(surfaceKey, anisotropy, canvasFactory, sizeOverride = 0) {
   const cfg = TEXTURE_PRESETS[surfaceKey]
-  const size = cfg.size
+  const size = sizeOverride > 0 ? sizeOverride : cfg.size
   const albedoCanvas = makeCanvas(size, canvasFactory)
   const bumpCanvas = makeCanvas(size, canvasFactory)
   const roughCanvas = makeCanvas(size, canvasFactory)
@@ -254,16 +272,31 @@ function buildSurfaceMaps(surfaceKey, anisotropy, canvasFactory) {
 
 export function createProceduralTextureSet({ qualityTier = 'medium', maxAnisotropy = 1, canvasFactory = null } = {}) {
   const cache = new Map()
+  const builtSizes = new Map()
   let activeTier = getQualityPreset(qualityTier).id
   let anisotropy = resolveAnisotropy(activeTier, maxAnisotropy)
   let disposed = false
 
+  const disposeEntry = (entry) => {
+    if (!entry) return
+    for (const tex of [entry.map, entry.bumpMap, entry.roughnessMap, entry.normalMap]) tex?.dispose?.()
+  }
+
   const getMaps = (surfaceKey) => {
     if (disposed || !TEXTURE_PRESETS[surfaceKey]) return null
     if (!getQualityPreset(activeTier).proceduralTextures) return null
-    if (cache.has(surfaceKey)) return cache.get(surfaceKey)
-    const built = buildSurfaceMaps(surfaceKey, anisotropy, canvasFactory)
-    if (built) cache.set(surfaceKey, built)
+    const wantSize = resolveTextureSize(surfaceKey, activeTier)
+    if (cache.has(surfaceKey)) {
+      if (builtSizes.get(surfaceKey) === wantSize) return cache.get(surfaceKey)
+      disposeEntry(cache.get(surfaceKey))
+      cache.delete(surfaceKey)
+      builtSizes.delete(surfaceKey)
+    }
+    const built = buildSurfaceMaps(surfaceKey, anisotropy, canvasFactory, wantSize)
+    if (built) {
+      cache.set(surfaceKey, built)
+      builtSizes.set(surfaceKey, wantSize)
+    }
     return built
   }
 
@@ -276,6 +309,10 @@ export function createProceduralTextureSet({ qualityTier = 'medium', maxAnisotro
       if (entry.bumpMap.anisotropy !== anisotropy) {
         entry.bumpMap.anisotropy = anisotropy
         entry.bumpMap.needsUpdate = true
+      }
+      if (entry.normalMap && entry.normalMap.anisotropy !== anisotropy) {
+        entry.normalMap.anisotropy = anisotropy
+        entry.normalMap.needsUpdate = true
       }
       if (entry.roughnessMap.anisotropy !== anisotropy) {
         entry.roughnessMap.anisotropy = anisotropy

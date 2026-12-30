@@ -56,6 +56,8 @@ export function createRaceOverlays(root, { onPauseToggle, onResume, onRestart, o
         <span id="countdown-text"></span>
       </div>
       <div id="countdown-hold" class="countdown-hold">HOLD STEADY</div>
+      <div class="countdown-corner countdown-corner-bl">CIRCUIT 01 // GRID LAUNCH</div>
+      <div class="countdown-corner countdown-corner-br" aria-hidden="true"><span>3</span><span>2</span><span>1</span><span>GO!</span></div>
     </div>
     <div id="pause-overlay" class="race-modal" hidden role="dialog" aria-modal="true" aria-labelledby="pause-title">
       <div class="race-card pause-card">

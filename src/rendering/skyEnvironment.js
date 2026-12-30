@@ -18,11 +18,13 @@ import {
 } from 'three'
 
 export const SKY_PALETTE = Object.freeze({
-  zenith: 0x2d68a6,
-  mid: 0x6ea4d2,
-  horizon: 0xc2d8ea,
+  // Golden-hour broadcast sky: muted blue-gray zenith, pale yellow mid,
+  // cream-amber horizon. Horizon doubles as fog color.
+  zenith: 0x5b6b7a,
+  mid: 0xf0e6a6,
+  horizon: 0xe9cf9b,
   ground: 0x3b4d3f,
-  sun: 0xfff5dc,
+  sun: 0xfff0d8,
 })
 
 const SKY_VERT = /* glsl */ `
@@ -41,6 +43,7 @@ const SKY_FRAG = /* glsl */ `
   uniform vec3 uGround;
   uniform vec3 uSunColor;
   uniform vec3 uSunDir;
+  uniform float uTime;
   varying vec3 vWorldDir;
 
   float hash21(vec2 p) {
@@ -87,18 +90,23 @@ const SKY_FRAG = /* glsl */ `
     float sunDot = max(dot(dir, sunD), 0.0);
     col += uSunColor * (pow(sunDot, 220.0) * 0.85 + pow(sunDot, 18.0) * 0.14);
 
-    // Layered procedural 2D fBM clouds projected onto sky plane.
+    // Subtle warm horizon scattering band near the waterline / hills.
+    float band = exp(-abs(h) * 7.5);
+    col = mix(col, mix(uHorizon, uSunColor, 0.22), band * 0.22 * (0.6 + 0.4 * sunDot));
+
+    // Layered procedural 2D fBM clouds with slow wind drift.
     if (h > 0.03) {
+      vec2 drift = vec2(uTime * 0.012, uTime * 0.005);
       vec2 cloudUv = dir.xz / (h + 0.16);
-      float c1 = fbm(cloudUv * 0.72 + vec2(2.4, -1.7));
-      float c2 = fbm(cloudUv * 1.48 - vec2(4.2, 3.1));
+      float c1 = fbm(cloudUv * 0.72 + vec2(2.4, -1.7) + drift);
+      float c2 = fbm(cloudUv * 1.48 - vec2(4.2, 3.1) - drift * 0.65);
       float density = smoothstep(0.47, 0.78, c1 * 0.74 + c2 * 0.26);
       float horizonFade = smoothstep(0.03, 0.22, h) * smoothstep(0.95, 0.35, h);
       density *= horizonFade * 0.72;
       float silver = pow(sunDot, 6.0) * 0.38;
       vec3 cloudShadow = mix(vec3(0.68, 0.75, 0.84), uHorizon, 0.35);
       vec3 cloudLit = mix(vec3(0.96, 0.96, 0.98), uSunColor, 0.28 + silver);
-      float shade = clamp(fbm(cloudUv * 0.72 + sunD.xz * 0.12 + vec2(2.4, -1.7)), 0.0, 1.0);
+      float shade = clamp(fbm(cloudUv * 0.72 + sunD.xz * 0.12 + vec2(2.4, -1.7) + drift), 0.0, 1.0);
       vec3 cloudCol = mix(cloudLit, cloudShadow, smoothstep(0.35, 0.75, shade));
       col = mix(col, cloudCol, density);
     }
@@ -107,7 +115,7 @@ const SKY_FRAG = /* glsl */ `
   }
 `
 
-export function createSkyDome({ radius = 820, sunDirection = [30, 60, -20], palette = SKY_PALETTE } = {}) {
+export function createSkyDome({ radius = 820, sunDirection = [28, 24, -32], palette = SKY_PALETTE } = {}) {
   const geometry = new SphereGeometry(radius, 24, 14)
   const sunDir = new Vector3(sunDirection[0], sunDirection[1], sunDirection[2]).normalize()
   const material = new ShaderMaterial({
@@ -121,6 +129,7 @@ export function createSkyDome({ radius = 820, sunDirection = [30, 60, -20], pale
       uGround: { value: new Color(palette.ground) },
       uSunColor: { value: new Color(palette.sun) },
       uSunDir: { value: sunDir },
+      uTime: { value: 0 },
     },
     vertexShader: SKY_VERT,
     fragmentShader: SKY_FRAG,
@@ -131,6 +140,9 @@ export function createSkyDome({ radius = 820, sunDirection = [30, 60, -20], pale
 
   return {
     mesh,
+    update(timeSec) {
+      material.uniforms.uTime.value = timeSec
+    },
     dispose() {
       geometry.dispose()
       material.dispose()
@@ -176,7 +188,7 @@ export function createProceduralEnvMap(renderer, { palette = SKY_PALETTE } = {})
 }
 
 // Lightweight additive sun glare sprite aligned to the directional sun (Ultra tier only).
-export function createSunGlareSprite({ sunDirection = [30, 60, -20], distance = 680, scale = 190 } = {}) {
+export function createSunGlareSprite({ sunDirection = [28, 24, -32], distance = 680, scale = 190 } = {}) {
   let texture = null
   if (typeof document !== 'undefined') {
     const size = 128

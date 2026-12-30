@@ -184,9 +184,9 @@ const initialPreset = getQualityPreset(controlSettings.qualityTier)
 const scene = new Scene()
 scene.background = new Color(initialPreset.fogColor)
 scene.fog = new Fog(initialPreset.fogColor, initialPreset.fogNear, initialPreset.fogFar)
-const skyDome = createSkyDome({ radius: 1700, sunDirection: [30, 60, -20] })
+const skyDome = createSkyDome({ radius: 1700, sunDirection: [28, 24, -32] })
 scene.add(skyDome.mesh)
-const sunGlare = createSunGlareSprite({ sunDirection: [30, 60, -20], distance: 1350, scale: 340 })
+const sunGlare = createSunGlareSprite({ sunDirection: [28, 24, -32], distance: 1350, scale: 340 })
 scene.add(sunGlare.sprite)
 let envMap = null
 const ensureEnvMap = () => {
@@ -199,7 +199,7 @@ let cubePmrem = null
 let dynamicEnvRT = null
 let dynamicReflTimer = 0
 let dynamicReflReady = false
-const sunDirNorm = new Vector3(30, 60, -20).normalize()
+const sunDirNorm = new Vector3(28, 24, -32).normalize()
 const camFwdScratch = new Vector3()
 const sunProjScratch = new Vector3()
 const updateDynamicReflection = (force = false) => {
@@ -231,8 +231,8 @@ setBootStage('Building procedural textures...')
 const maxAnisotropy = renderer.capabilities?.getMaxAnisotropy?.() ?? 1
 const textureSet = createProceduralTextureSet({ qualityTier: controlSettings.qualityTier, maxAnisotropy })
 const camera = new PerspectiveCamera(60, Math.max(1, innerWidth) / Math.max(1, innerHeight), 0.2, 2400)
-const sun = new DirectionalLight(0xffffff, initialPreset.sunIntensity ?? 1.65)
-sun.position.set(60, 120, -40)
+const sun = new DirectionalLight(0xfff0d8, initialPreset.sunIntensity ?? 1.65)
+sun.position.set(60, 36, -40)
 sun.shadow.camera.near = 10
 sun.shadow.camera.far = 280
 sun.shadow.camera.left = -65
@@ -244,7 +244,7 @@ sun.shadow.normalBias = 0.03
 sun.shadow.radius = 2
 sun.shadow.camera.updateProjectionMatrix()
 const sunFar = new DirectionalLight(0xffffff, 0.35)
-sunFar.position.set(60, 120, -40)
+sunFar.position.set(60, 36, -40)
 sunFar.shadow.camera.near = 10
 sunFar.shadow.camera.far = 360
 sunFar.shadow.camera.left = -125
@@ -255,7 +255,7 @@ sunFar.shadow.bias = -0.0006
 sunFar.shadow.normalBias = 0.04
 sunFar.shadow.camera.updateProjectionMatrix()
 sunFar.castShadow = false
-const hemiLight = new HemisphereLight(0xdceeff, 0x445544, initialPreset.hemiIntensity ?? 1.35)
+const hemiLight = new HemisphereLight(0x9fc3e0, 0x2b363f, initialPreset.hemiIntensity ?? 1.35)
 scene.add(hemiLight, sun, sun.target, sunFar, sunFar.target)
 
 setBootStage('Creating circuit & physics...')
@@ -266,11 +266,11 @@ sunGlare.sprite.position.x += circuit.bounds.centerX
 sunGlare.sprite.position.z += circuit.bounds.centerZ
 const syncSunShadowTarget = (px, pz) => {
   sun.target.position.set(px, 0, pz)
-  sun.position.set(px + 60, 120, pz - 40)
+  sun.position.set(px + 60, 36, pz - 40)
   sun.target.updateMatrixWorld()
   if (sunFar.castShadow) {
     sunFar.target.position.set(px, 0, pz)
-    sunFar.position.set(px + 60, 120, pz - 40)
+    sunFar.position.set(px + 60, 36, pz - 40)
     sunFar.target.updateMatrixWorld()
   }
 }
@@ -1465,6 +1465,7 @@ startLoop(renderer, (dt) => {
   windElapsed += dt
   frameMs += (dt * 1000 - frameMs) * 0.05
   circuitView.updateWind(windElapsed)
+  skyDome.update(windElapsed)
   circuitView.updateCrowd(dt)
   circuitView.updateStartLights(inMenu || introActiveNow ? null : raceSession.state)
   const activeRaceView = !inMenu && !introActiveNow && phase !== RACE_PHASES.PAUSED && phase !== RACE_PHASES.FINISHED

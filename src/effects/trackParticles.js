@@ -178,6 +178,7 @@ export function createTrackParticles(scene, { maxParticles = 160 } = {}) {
 
   let enabled = false
   let emitAcc = 0
+  let emitAccDust = 0
   let seed = 1337
   const rand = () => {
     seed = (seed * 1664525 + 1013904223) >>> 0
@@ -261,12 +262,35 @@ export function createTrackParticles(scene, { maxParticles = 160 } = {}) {
                 0.25 + rand() * 0.4,
                 bvz + (rand() - 0.5) * 0.6,
                 0.35 + rand() * 0.25,
-                0.95, 0.75, 0.45,
-                0.6, 0.35, 0.12
+                0.95, 0.75, 0.45
               )
             }
           }
         }
+      }
+
+      // High-speed rear tire dust/heat haze past 180 km/h (cheap particle wisps; pairs with ultra heat haze).
+      const fastDust = speed > 180 / 3.6
+      if (fastDust && enabled) {
+        emitAccDust += dt * 14
+        const dCount = emitAccDust | 0
+        if (dCount > 0) {
+          emitAccDust -= dCount
+          const body = car.vehicle ? car.vehicle.chassisBody : null
+          if (body) {
+            exhaustScratch.set((rand() - 0.5) * 0.9, 0.05 + rand() * 0.12, -1.9 - rand() * 0.4).applyQuaternion(body.quaternion)
+            const dx = body.position.x + exhaustScratch.x
+            const dy = Math.max(0.08, body.position.y + exhaustScratch.y)
+            const dz = body.position.z + exhaustScratch.z
+            for (let k = 0; k < Math.min(dCount, 2); k++) {
+              pool.spawn(dx + (rand() - 0.5) * 0.2, dy, dz + (rand() - 0.5) * 0.2,
+                -body.velocity.x * 0.06 + (rand() - 0.5) * 0.5, 0.35 + rand() * 0.35, -body.velocity.z * 0.06 + (rand() - 0.5) * 0.5,
+                0.28 + rand() * 0.18, 0.86, 0.82, 0.74)
+            }
+          }
+        }
+      } else {
+        emitAccDust = 0
       }
 
       pool.step(dt)
@@ -275,6 +299,7 @@ export function createTrackParticles(scene, { maxParticles = 160 } = {}) {
     },
     clear() {
       emitAcc = 0
+      emitAccDust = 0
       pool.clear()
       posAttr.needsUpdate = true
       colAttr.needsUpdate = true
