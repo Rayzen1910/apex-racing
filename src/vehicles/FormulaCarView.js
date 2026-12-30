@@ -489,9 +489,9 @@ function makeWingEndplateGeo(isRear) {
   const geo = new ExtrudeGeometry(shape, {
     depth: 0.022,
     bevelEnabled: true,
-    bevelThickness: 0.008,
-    bevelSize: 0.008,
-    bevelSegments: 2,
+    bevelThickness: 0.007,
+    bevelSize: 0.007,
+    bevelSegments: 3,
     curveSegments: 10,
   })
   geo.center()
@@ -512,9 +512,9 @@ function makeSharkFinGeo() {
   const geo = new ExtrudeGeometry(shape, {
     depth: 0.018,
     bevelEnabled: true,
-    bevelThickness: 0.006,
-    bevelSize: 0.006,
-    bevelSegments: 1,
+    bevelThickness: 0.005,
+    bevelSize: 0.005,
+    bevelSegments: 2,
     curveSegments: 8,
   })
   geo.center()
@@ -540,9 +540,9 @@ function makeFloorGeo() {
   const geo = new ExtrudeGeometry(shape, {
     depth: 0.032,
     bevelEnabled: true,
-    bevelThickness: 0.008,
-    bevelSize: 0.01,
-    bevelSegments: 1,
+    bevelThickness: 0.006,
+    bevelSize: 0.008,
+    bevelSegments: 2,
     curveSegments: 8,
   })
   geo.rotateX(-Math.PI / 2)
@@ -561,9 +561,9 @@ function makeFrontMainplaneGeo() {
   const geo = new ExtrudeGeometry(shape, {
     depth: 0.028,
     bevelEnabled: true,
-    bevelThickness: 0.007,
-    bevelSize: 0.007,
-    bevelSegments: 1,
+    bevelThickness: 0.006,
+    bevelSize: 0.006,
+    bevelSegments: 2,
     curveSegments: 10,
   })
   geo.rotateX(-Math.PI / 2)
@@ -1577,7 +1577,7 @@ export function createCarView(scene, cfg, livery = {}, options = {}) {
       const wantFlake = useFlake() ? shared.flakeNormalTex : null
       for (let i = 0; i < clearcoatMats.length; i++) {
         const m = clearcoatMats[i]
-        const ccChanged = (m.clearcoat > 0) !== (cc > 0)
+        const ccChanged = m.clearcoat !== cc || m.clearcoatRoughness !== ccr
         let flakeChanged = false
         if (m === primaryMat || m === accentMat || m === helmetMat) {
           flakeChanged = Boolean(m.clearcoatNormalMap) !== Boolean(wantFlake)
@@ -1590,7 +1590,7 @@ export function createCarView(scene, cfg, livery = {}, options = {}) {
       for (let i = 0; i < envMats.length; i++) {
         const entry = envMats[i]
         const nextEnv = env * entry.scale
-        const changed = (entry.mat.envMapIntensity > 0) !== (nextEnv > 0)
+        const changed = entry.mat.envMapIntensity !== nextEnv
         entry.mat.envMapIntensity = nextEnv
         if (changed) entry.mat.needsUpdate = true
       }

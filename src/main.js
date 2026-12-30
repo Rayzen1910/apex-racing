@@ -1402,7 +1402,7 @@ startLoop(renderer, (dt) => {
           ai.view.sync(ai.pos, ai.quat, ai.car.vehicle, ai.car.state, ai.fx)
         }
       }
-      chase.update(view.chassis, car.state.kmh, dt)
+      chase.update(view.chassis, car.state.kmh, dt, { brake: car.state.brake, throttle: car.state.throttle, offTrack: Boolean(isOffTrack(car.body.position.x, car.body.position.z)) })
     }
   } else if (inMenu) {
     view.sync(car.body.position, car.body.quaternion, car.vehicle, car.state)

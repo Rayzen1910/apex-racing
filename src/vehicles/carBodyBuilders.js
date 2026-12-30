@@ -22,9 +22,9 @@ function makeFenderArchGeo(width = 0.22, radius = 0.41, length = 0.94) {
   const geo = new ExtrudeGeometry(shape, {
     depth: width,
     bevelEnabled: true,
-    bevelThickness: 0.025,
-    bevelSize: 0.02,
-    bevelSegments: 2,
+    bevelThickness: 0.018,
+    bevelSize: 0.015,
+    bevelSegments: 3,
     curveSegments: 10,
   })
   geo.center()
@@ -43,9 +43,9 @@ function makeRearSpoilerEndplateGeo(h = 0.36, len = 0.42) {
   const geo = new ExtrudeGeometry(s, {
     depth: 0.026,
     bevelEnabled: true,
-    bevelThickness: 0.006,
-    bevelSize: 0.006,
-    bevelSegments: 1,
+    bevelThickness: 0.005,
+    bevelSize: 0.005,
+    bevelSegments: 2,
     curveSegments: 8,
   })
   geo.center()
@@ -64,9 +64,9 @@ function makeSideFinGeo(len = 1.15, h = 0.24) {
   const geo = new ExtrudeGeometry(s, {
     depth: 0.02,
     bevelEnabled: true,
-    bevelThickness: 0.005,
-    bevelSize: 0.005,
-    bevelSegments: 1,
+    bevelThickness: 0.004,
+    bevelSize: 0.004,
+    bevelSegments: 2,
     curveSegments: 6,
   })
   geo.center()

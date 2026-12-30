@@ -90,7 +90,8 @@ export function computeMotionBlurStrength(kmh = 0, enabled = false) {
   if (!enabled) return 0
   const k = Math.max(0, Number(kmh) || 0)
   if (k <= 180) return 0
-  return Math.min(1, (k - 180) / 145) * 0.048
+  // Sharper center / wider edges; stronger falloff past 180 km/h, capped at 0.05.
+  return Math.min(1, (k - 180) / 120) * 0.048
 }
 
 export function createComposer(renderer, scene, camera, { qualityTier = 'medium' } = {}) {

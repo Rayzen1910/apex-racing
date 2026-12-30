@@ -28,6 +28,7 @@ export function createChaseCamera(camera, { qualityTier = 'medium' } = {}) {
   let roll = 0
   let shake = 0
   let shakePhase = 0
+  let rumblePhase = 0
   let crashCamTimer = 0
   let crashCamDuration = 1.8
   let crashCamOrbit = 0
@@ -53,13 +54,14 @@ export function createChaseCamera(camera, { qualityTier = 'medium' } = {}) {
       const clamped = Math.max(0, Math.min(1, Number(intensity) || 0))
       if (clamped > shake) shake = clamped
     },
-    update(target, kmh, dt) {
+    update(target, kmh, dt, { brake = 0, throttle = 0, offTrack = false } = {}) {
       fwd.set(0, 0, 1).applyQuaternion(target.quaternion)
       const want = Math.atan2(fwd.x, fwd.z), p = target.position
       if (yaw === null) { yaw = want; y = p.y }
       const yawDelta = Math.atan2(Math.sin(want - yaw), Math.cos(want - yaw))
-      // Slightly faster corner follow damping with clamped vertical drift to reduce shake
-      yaw += yawDelta * damp(6.5, dt)
+      // Speed-sensitive corner follow damping; faster under braking for tighter line-hold
+      const brakeDamp = 6.5 + Number(brake || 0) * 4.0
+      yaw += yawDelta * damp(brakeDamp, dt)
       y += (Math.min(Math.max(p.y, 0.2), 3.0) - y) * damp(10, dt)
       let sx = 0, sy = 0
       if (shake > 0.005) {
@@ -70,6 +72,12 @@ export function createChaseCamera(camera, { qualityTier = 'medium' } = {}) {
         shake *= Math.exp(-10 * dt)
       } else {
         shake = 0
+      }
+      // Kerb / off-track rumble: subtle high-frequency vertical shake away from crash cam
+      let rumbleY = 0
+      if (offTrack && crashCamTimer <= 0) {
+        rumblePhase += dt * 40
+        rumbleY = Math.sin(rumblePhase) * 0.04 * Math.min(1, Math.max(0, kmh) / 120)
       }
       let extraDist = 0, extraY = 0, orbitYaw = 0
       if (crashCamTimer > 0) {
@@ -82,13 +90,15 @@ export function createChaseCamera(camera, { qualityTier = 'medium' } = {}) {
         orbitYaw = crashCamOrbit * Math.min(1, u * 2.5)
       }
       const s = Math.min(Math.max(0, kmh) / 300, 1)
-      const dist = (6.5 + s * 1.5 + extraDist) * Math.min(1.6, Math.max(1, 1 / Math.sqrt(camera.aspect))) // pull back in portrait
+      // Brake dive pulls camera in, accel squat pushes it back; no jarring snaps
+      const pitchBias = (Number(throttle || 0) - Number(brake || 0)) * 0.5
+      const dist = (6.5 + s * 1.5 + pitchBias + extraDist) * Math.min(1.6, Math.max(1, 1 / Math.sqrt(camera.aspect))) // pull back in portrait
       const camYaw = yaw + orbitYaw
-      camera.position.set(p.x - Math.sin(camYaw) * dist + sx, y + 2.35 + extraY + sy, p.z - Math.cos(camYaw) * dist)
+      camera.position.set(p.x - Math.sin(camYaw) * dist + sx, y + 2.35 + extraY + sy + rumbleY, p.z - Math.cos(camYaw) * dist)
       if (crashCamTimer > 0) {
         camera.lookAt(p.x, y + 0.55, p.z)
       } else {
-        camera.lookAt(p.x + Math.sin(yaw) * 4, y + 0.65, p.z + Math.cos(yaw) * 4)
+        camera.lookAt(p.x + Math.sin(yaw) * 4, y + 0.65 + pitchBias * 0.3, p.z + Math.cos(yaw) * 4)
       }
       const targetRoll = crashCamTimer > 0 ? 0 : computeCameraRoll(yawDelta, kmh, preset.cameraRoll)
       roll += (targetRoll - roll) * damp(7, dt)

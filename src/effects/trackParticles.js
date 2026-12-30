@@ -7,6 +7,7 @@ import {
   Points,
   CanvasTexture,
   NormalBlending,
+  Vector3,
 } from 'three'
 
 const PARKED_Y = -9999
@@ -182,6 +183,7 @@ export function createTrackParticles(scene, { maxParticles = 160 } = {}) {
     seed = (seed * 1664525 + 1013904223) >>> 0
     return (seed >>> 0) / 4294967296
   }
+  const exhaustScratch = new Vector3()
 
   return {
     pool,
@@ -233,6 +235,38 @@ export function createTrackParticles(scene, { maxParticles = 160 } = {}) {
         }
       } else {
         emitAcc = 0
+      }
+
+      // Exhaust shimmer: subtle warm particles trailing from the engine, always on when running.
+      const exhaustRate = speed > 2 ? 18 : 0
+      if (exhaustRate > 0) {
+        emitAcc += dt * exhaustRate
+        const count = emitAcc | 0
+        if (count > 0) {
+          emitAcc -= count
+          const body = car.vehicle ? car.vehicle.chassisBody : null
+          if (body) {
+            exhaustScratch.set(0, 0.18, -1.35).applyQuaternion(body.quaternion)
+            const ex = body.position.x + exhaustScratch.x
+            const ey = Math.max(0.15, body.position.y + exhaustScratch.y)
+            const ez = body.position.z + exhaustScratch.z
+            const bvx = body.velocity.x * 0.15
+            const bvz = body.velocity.z * 0.15
+            for (let k = 0; k < Math.min(count, 3); k++) {
+              pool.spawn(
+                ex + (rand() - 0.5) * 0.25,
+                ey + rand() * 0.15,
+                ez + (rand() - 0.5) * 0.25,
+                bvx + (rand() - 0.5) * 0.6,
+                0.25 + rand() * 0.4,
+                bvz + (rand() - 0.5) * 0.6,
+                0.35 + rand() * 0.25,
+                0.95, 0.75, 0.45,
+                0.6, 0.35, 0.12
+              )
+            }
+          }
+        }
       }
 
       pool.step(dt)

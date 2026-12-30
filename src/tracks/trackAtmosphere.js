@@ -2092,7 +2092,7 @@ export function createTrackAtmosphere(circuit, options = {}) {
   // ---------------------------------------------------------------------------
   // 13. 360-degree sculpted rolling hills/mountains + modern reflective skyline with antennas
   // ---------------------------------------------------------------------------
-  const hillGeo = trackGeo(new PlaneGeometry(2600, 2600, 30, 30))
+  const hillGeo = trackGeo(new PlaneGeometry(2600, 2600, 60, 60))
   hillGeo.rotateX(-Math.PI / 2)
   const hPos = hillGeo.attributes.position
   const hCol = new Float32Array(hPos.count * 3)
@@ -2103,6 +2103,13 @@ export function createTrackAtmosphere(circuit, options = {}) {
   const cSlope = new Color(0x4b6a47)
   const cRock = new Color(0x64707d)
   const cPeak = new Color(0xd6dee6)
+
+  const hillSeed = 31415
+  const hillRng = () => {
+    const x = Math.sin(hillSeed * 12.9898) * 43758.5453
+    hillSeed += 1
+    return x - Math.floor(x)
+  }
 
   for (let i = 0; i < hPos.count; i++) {
     const lx = hPos.getX(i)
@@ -2116,8 +2123,8 @@ export function createTrackAtmosphere(circuit, options = {}) {
       const angle = Math.atan2(lz, lx)
       const ridgeA = Math.sin(angle * 5.0 + 0.4) * 0.5 + 0.5
       const ridgeB = Math.cos(angle * 9.0 - 1.1) * 0.5 + 0.5
-      const noise = Math.sin(wx * 0.0085) * Math.cos(wz * 0.0075) * 0.5 + 0.5
-      const peakH = (42 + ridgeA * 56 + ridgeB * 38 + noise * 34) * (t * t)
+      const noise = (Math.sin(wx * 0.0085) * Math.cos(wz * 0.0075) + Math.sin(wx * 0.021 + hillRng() * 0.5) * 0.5) * 0.5 + 0.5
+      const peakH = (42 + ridgeA * 56 + ridgeB * 38 + noise * 34) * (t * t * t)
       y = peakH - 0.18
     }
     hPos.setY(i, y)
